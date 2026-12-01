@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { callAi } from "@/lib/ai-call";
-import { worldviewPromptBlock, scanWorldview, HOME_WORLDVIEW, skeletonForGeneration } from "@/lib/worldview";
+import { worldviewPromptBlock, scanWorldview, HOME_WORLDVIEW, skeletonForGeneration, normalizeFixedPhrases } from "@/lib/worldview";
 import { normalizeAiModel, parseAiSpec, geminiPreamble } from "@/lib/ai-model";
 import { extractCardsFromProse, extractDrawnCards, getCardImagery, getCardMeaning } from "@/lib/tarot-draw";
 import { formatSectionTargets, parseSkeletonSections } from "@/lib/skeleton-chars";
@@ -203,8 +203,8 @@ ${extra ? `\n【追加の指示（最優先）】\n${extra}\n` : ""}${feedback ?
       } else consistencySummary = `（整合編集は実行できませんでした: ${c.error}）`;
     }
     return {
-      script: finalScript,
-      rawScript: best.script,
+      script: normalizeFixedPhrases(finalScript),
+      rawScript: normalizeFixedPhrases(best.script),
       consistencySummary,
       chars: bodyChars(finalScript),
       targetChars,
