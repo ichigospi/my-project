@@ -878,7 +878,19 @@ export function replaceProjects(next: ScriptProject[]) {
   for (const p of next) {
     const before = prev.get(p.id);
     if (before === p) continue; // 同じオブジェクト参照＝マージで据え置かれた企画（30秒ごとの pull で全件を文字列化しない）
-    if (!before || JSON.stringify(before) !== JSON.stringify(p)) changed.push(p);
+    if (!before || JSON.stringify(before) !== JSON.stringify(p)) {
+      changed.push(p);
+      // サーバーからの取り込みで台本本文が変わる（別端末の版で上書きされる）ときも、この端末の本文を履歴に退避する
+      if (before) {
+        const snaps: ScriptSnapshot[] = [];
+        (["generatedScript", "submittedScript", "reviewedScript"] as ScriptHistoryField[]).forEach((f) => {
+          const ov = (before as unknown as Record<string, unknown>)[f];
+          const nv = (p as unknown as Record<string, unknown>)[f];
+          if (typeof ov === "string" && ov.trim() && ov !== nv) snaps.push({ at: before.updatedAt || new Date().toISOString(), field: f, text: ov, status: before.status });
+        });
+        pushScriptSnapshots(before.id, snaps);
+      }
+    }
   }
   const nextIds = new Set(next.map((p) => p.id));
   const deleted = Array.from(prev.keys()).filter((id) => !nextIds.has(id));
