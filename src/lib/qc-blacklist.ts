@@ -1118,46 +1118,54 @@ export function scanPositions(script: string): QualityCheckItem[] {
   return items;
 }
 
+// 不合格（fail）にする種類は6つだけ: 日本語が通らない／回りくどくて理解できない／言うべき内容の欠落／矛盾／構成ルールからの深刻な逸脱／カードの読み間違い。
+// 回数の上限・文体・前回台本との重複・位置の軽微なズレは「警告（warn）」に落とす（直せるなら直す、の扱い。提出は止めない）
+function soften(items: QualityCheckItem[], keepFail?: (it: QualityCheckItem) => boolean): QualityCheckItem[] {
+  return items.map((it) => (it.status === "fail" && !(keepFail && keepFail(it)) ? { ...it, status: "warn" as const, comment: `${it.comment || ""}（回数・文体の指摘は警告扱い。直せるなら直す）` } : it));
+}
+
 export function runMechanicalChecks(script: string, approvedScripts?: string[], opts?: { revealed?: { count: number; cards: string[] }; drawSpec?: string; imagery?: { name: string; img?: string }[]; rules?: string }): QualityCheckItem[] {
   return [
+    // --- 不合格になり得るもの（世界観・禁止表現・固定句・矛盾・欠落・構成の深刻な逸脱・カードの読み間違い） ---
     ...scanWorldviewItems(script),
-    ...scanStiffness(script),
-    ...scanOccurrenceLimits(script),
-    ...scanPositions(script),
-    ...scanAdjacentDuplicates(script),
-    ...scanVerbatimExamples(script, opts?.rules, approvedScripts),
-    ...scanStockSentences(script, approvedScripts || []),
-    ...scanRetentionDuplicate(script),
+    ...scanPositions(script).map((it) => (it.name.startsWith("対比の比喩の場所違い") && it.status === "fail" ? { ...it, status: "warn" as const } : it)),
+    ...scanOccurrenceLimits(script).map((it) => (it.name.startsWith("結果の確定") ? it : it.status === "fail" ? { ...it, status: "warn" as const, comment: `${it.comment || ""}（回数の指摘は警告扱い。直せるなら直す）` } : it)),
     ...scanFeelingPresence(script),
-    ...scanInvertedEndings(script),
-    ...scanBackrefOveruse(script),
-    ...scanMetaphorPileup(script, opts?.imagery),
-    ...scanMissingObject(script),
     ...scanReshuffle(script),
     ...scanUnknownsVsTiming(script),
     ...scanUnknownsVsForms(script),
     ...scanCommentWordConsistency(script),
-    ...scanCtaMeaning(script),
-    ...scanRetentionLoss(script),
-    ...scanTemperature(script),
-    ...scanStyleHabits(script),
     ...scanBlacklist(script),
-    ...scanConsecutive(script, approvedScripts || []),
     ...scanKanjiNumerals(script),
     ...scanFixedPhrases(script),
     ...scanFreeReadingScope(script),
-    ...findRepeatedSentences(script, approvedScripts || []),
     ...(opts?.revealed ? scanCardCount(script, opts.revealed) : []),
     ...(opts?.revealed ? scanMissingPlannedCards(script, opts.drawSpec, opts.revealed) : []),
     ...scanDuplicateAnnouncements(script),
     ...scanCommentCtaTypeMix(script),
     ...scanSummaryPresence(script),
     ...scanBodyEssentials(script),
-    ...scanRepeatedEpisode(script),
     ...scanDestinyConflict(script),
-    ...scanAuthorityStack(script),
     ...scanDrawSpecCompliance(script, opts?.drawSpec),
     ...(opts?.imagery ? scanImageryClaims(script, opts.imagery) : []),
     ...(opts?.imagery ? scanColorClaims(script, opts.imagery) : []),
+    // --- 警告止まり（回数・文体・前回台本との重複・言い回し） ---
+    ...soften(scanStiffness(script)),
+    ...soften(scanAdjacentDuplicates(script)),
+    ...soften(scanVerbatimExamples(script, opts?.rules, approvedScripts)),
+    ...soften(scanStockSentences(script, approvedScripts || [])),
+    ...soften(scanRetentionDuplicate(script)),
+    ...soften(scanInvertedEndings(script)),
+    ...soften(scanBackrefOveruse(script)),
+    ...soften(scanMetaphorPileup(script, opts?.imagery)),
+    ...soften(scanMissingObject(script)),
+    ...soften(scanCtaMeaning(script)),
+    ...soften(scanRetentionLoss(script)),
+    ...soften(scanTemperature(script)),
+    ...soften(scanStyleHabits(script)),
+    ...soften(scanConsecutive(script, approvedScripts || [])),
+    ...soften(findRepeatedSentences(script, approvedScripts || [])),
+    ...soften(scanRepeatedEpisode(script)),
+    ...soften(scanAuthorityStack(script)),
   ];
 }
