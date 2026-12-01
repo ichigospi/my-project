@@ -319,7 +319,7 @@ export default function CreatePage() {
       if (!sv) { alert("サーバーにこの企画のデータがありません"); return; }
       const len = (t?: string) => (t || "").replace(/\s/g, "").length;
       const fmt = (p: ScriptProject) => `進捗: ${p.status}／台本出力 ${len(p.generatedScript).toLocaleString()}字／提出 ${len(p.submittedScript).toLocaleString()}字／添削後 ${len(p.reviewedScript).toLocaleString()}字`;
-      const msg = `【サーバー版】${sv.updatedAt ? new Date(sv.updatedAt).toLocaleString("ja-JP") : "更新日時不明"}\n${fmt(sv)}\n\n【この端末の版】${activeProject.updatedAt ? new Date(activeProject.updatedAt).toLocaleString("ja-JP") : ""}\n${fmt(activeProject)}\n\nサーバー版でこの端末の版を置き換えますか？（置き換え前の台本は履歴に残ります）`;
+      const msg = `【サーバー版】${sv.updatedAt ? new Date(sv.updatedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" }) : "更新日時不明"}\n${fmt(sv)}\n\n【この端末の版】${activeProject.updatedAt ? new Date(activeProject.updatedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" }) : ""}\n${fmt(activeProject)}\n\nサーバー版でこの端末の版を置き換えますか？（置き換え前の台本は履歴に残ります）`;
       if (!confirm(msg)) return;
       saveProject(sv);
       setActiveProject(sv);
@@ -454,7 +454,7 @@ export default function CreatePage() {
                             <div className="flex-1 min-w-0">
                               <p className="text-sm font-medium truncate">{it.title || "（タイトル未定）"}</p>
                               <p className="text-[11px] text-gray-400">
-                                サーバー更新 {it.updatedAt ? new Date(it.updatedAt).toLocaleString("ja-JP") : "不明"}・進捗 {it.status}{it.scriptReviewStatus ? `／台本チェック ${it.scriptReviewStatus}` : ""}
+                                サーバー更新 {it.updatedAt ? new Date(it.updatedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" }) : "不明"}・進捗 {it.status}{it.scriptReviewStatus ? `／台本チェック ${it.scriptReviewStatus}` : ""}
                               </p>
                               <p className="text-[11px] text-gray-500">
                                 生成台本 {it.generatedLen}字／提出台本 {it.submittedLen}字／添削後 {it.reviewedLen}字{it.segments > 0 ? `／分割 ${it.segments}` : ""}／上書き前の履歴 {it.historyCount}件
@@ -479,7 +479,7 @@ export default function CreatePage() {
                                 return (
                                   <div key={i} className="flex items-center gap-2 text-[11px] bg-gray-50 rounded px-2 py-1">
                                     <span className="flex-1 min-w-0 truncate">
-                                      {s.at ? new Date(s.at).toLocaleString("ja-JP") : "日時不明"} の版・{s.status || ""}{s.scriptReviewStatus ? `／${s.scriptReviewStatus}` : ""}・
+                                      {s.at ? new Date(s.at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" }) : "日時不明"} の版・{s.status || ""}{s.scriptReviewStatus ? `／${s.scriptReviewStatus}` : ""}・
                                       {s.submittedScript ? `提出 ${s.submittedScript.length}字` : s.generatedScript ? `生成 ${s.generatedScript.length}字` : `添削後 ${(s.reviewedScript || "").length}字`}
                                       <span className="text-gray-400">　{t.slice(0, 40).replace(/\s+/g, " ")}…</span>
                                     </span>
