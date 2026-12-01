@@ -130,6 +130,21 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
   }
 
   const [historyOpen, setHistoryOpen] = useState(false);
+  // サーバー側の履歴（上書きで消えた台本の復元用。サーバーは本文が変わるたびに前の版を最大8件退避している）
+  type ServerSnap = { at: string; savedAt: string; status?: string; title?: string; generatedScript?: string; submittedScript?: string; reviewedScript?: string };
+  const [serverHist, setServerHist] = useState<ServerSnap[] | null>(null);
+  const [serverHistBusy, setServerHistBusy] = useState(false);
+  const [serverHistError, setServerHistError] = useState("");
+  const loadServerHistory = async () => {
+    setServerHistBusy(true); setServerHistError("");
+    try {
+      const res = await fetch(`/api/projects/inspect?id=${encodeURIComponent(project.id)}`);
+      const d = await res.json();
+      if (d.error) { setServerHistError(String(d.error)); return; }
+      setServerHist(Array.isArray(d.history) ? (d.history as ServerSnap[]) : []);
+    } catch (e) { setServerHistError(e instanceof Error ? e.message : "サーバー履歴の取得に失敗しました"); }
+    finally { setServerHistBusy(false); }
+  };
   // 編集タブの日本語校閲（オーナーの手直し後の誤字・崩れを確認する）
   type RvProofItem = { original: string; issue: string; fix: string; level: "broken" | "unnatural"; found: boolean };
   const [rvProofing, setRvProofing] = useState(false);
@@ -445,6 +460,36 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
                       ))}
                     </ul>
                   )}
+                  {/* サーバーの履歴 */}
+                  <div className="mt-4 pt-3 border-t border-gray-200">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-sm text-gray-600">サーバーに退避されている版（別の端末で上書きされた場合はこちら）</p>
+                      <button onClick={() => void loadServerHistory()} disabled={serverHistBusy}
+                        className="text-xs px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 disabled:opacity-50">
+                        {serverHistBusy ? "取得中..." : serverHist ? "再取得" : "☁ サーバー履歴を取得"}
+                      </button>
+                      {serverHistError && <span className="text-xs text-red-600">{serverHistError}</span>}
+                    </div>
+                    {serverHist && (serverHist.length === 0 ? (
+                      <p className="text-sm text-gray-400 mt-2">サーバーに退避された版はありません（本文が変わる上書きがサーバーで起きた時だけ残ります）。</p>
+                    ) : (
+                      <ul className="space-y-2 mt-2">
+                        {serverHist.flatMap((h, idx) => (["reviewedScript", "submittedScript", "generatedScript"] as const)
+                          .filter((f) => typeof h[f] === "string" && (h[f] as string).trim())
+                          .map((f) => (
+                            <li key={`${idx}-${f}`} className="flex items-center justify-between gap-3 bg-white rounded-lg p-2.5 border border-gray-100">
+                              <div className="text-sm text-gray-700 min-w-0">
+                                <span className="font-medium">{h.at ? new Date(h.at).toLocaleString("ja-JP") : "日時不明"}</span>
+                                <span className="ml-2 text-xs text-gray-500">{label(f)} / {(h[f] as string).replace(/\s/g, "").length.toLocaleString()}字{h.savedAt ? `（退避: ${new Date(h.savedAt).toLocaleString("ja-JP")}）` : ""}</span>
+                                <p className="text-xs text-gray-400 truncate">{(h[f] as string).slice(0, 60)}…</p>
+                              </div>
+                              <button onClick={() => { if (confirm("この版を編集欄に読み込みますか？（今の編集内容は置き換わります）")) { setDraft(h[f] as string); setHistoryOpen(false); } }}
+                                className="shrink-0 text-xs px-3 py-1.5 rounded-lg bg-accent text-white hover:bg-accent/90">読み込む</button>
+                            </li>
+                          )))}
+                      </ul>
+                    ))}
+                  </div>
                 </div>
               );
             })()}
