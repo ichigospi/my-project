@@ -110,6 +110,10 @@ const sqls = [
   // ===== 収益カレンダーツール =====
   `CREATE TABLE IF NOT EXISTS "RevenueEntry" ("id" TEXT NOT NULL PRIMARY KEY, "date" TEXT NOT NULL, "type" TEXT NOT NULL DEFAULT 'income', "amount" INTEGER NOT NULL, "label" TEXT NOT NULL DEFAULT '', "category" TEXT NOT NULL DEFAULT '', "memo" TEXT NOT NULL DEFAULT '', "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
   `CREATE INDEX IF NOT EXISTS "RevenueEntry_date_idx" ON "RevenueEntry"("date")`,
+
+  // ===== 売上スナップ =====
+  `CREATE TABLE IF NOT EXISTS "SalesSnap" ("id" TEXT NOT NULL PRIMARY KEY, "date" TEXT NOT NULL, "today" BIGINT NOT NULL DEFAULT 0, "month" BIGINT NOT NULL DEFAULT 0, "total" BIGINT NOT NULL DEFAULT 0, "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "SalesSnap_date_key" ON "SalesSnap"("date")`,
 ];
 
 for (const sql of sqls) {

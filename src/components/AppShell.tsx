@@ -9,8 +9,8 @@ import LaunchSidebar from "./LaunchSidebar";
 import { pullSharedSettings } from "@/lib/shared-sync";
 import { ensureProjectsLoaded } from "@/lib/project-store";
 
-const NO_SIDEBAR_PATHS = ["/login", "/setup", "/register", "/sales", "/notif", "/revenue"];
-const MOBILE_FULLSCREEN_PATHS = ["/sales", "/notif", "/revenue"];
+const NO_SIDEBAR_PATHS = ["/login", "/setup", "/register", "/sales", "/notif", "/revenue", "/snap"];
+const MOBILE_FULLSCREEN_PATHS = ["/sales", "/notif", "/revenue", "/snap"];
 
 
 // モバイル用ボトムタブ。よく使う4画面＋メニュー。文字は14px以上、タップ領域は44px以上。
