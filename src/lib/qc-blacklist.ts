@@ -1079,16 +1079,19 @@ export function scanPositions(script: string): QualityCheckItem[] {
       suggestion: "カード名を消し、「あなたの未来の結末を示す、一番大切な1枚」のように伏せた言い方にする" });
   }
   const firstIndex = (re: RegExp) => { const m = t.match(re); return m && m.index !== undefined ? m.index : -1; };
-  const pos3 = firstIndex(/[3３]枚目/);
-  const pos4 = firstIndex(/[4４]枚目/);
-  // 中盤の離脱防止フックは3枚目をめくる直前。めくった後に出ていたら場所違い
+  // 常識破壊のカードは「最後から3枚目」（5枚なら3枚目、6枚なら4枚目、7枚なら5枚目）。中盤フックはその直前
+  const cardCount = Math.max(5, ...Array.from(t.matchAll(/([1-9１-９])枚目/g)).map((m) => Number(m[1].replace(/[１-９]/g, (d) => String("１２３４５６７８９".indexOf(d) + 1)))));
+  const breakIdx = Math.max(3, Math.min(5, cardCount - 2));
+  const pos3 = firstIndex(new RegExp(`[${breakIdx}${"０１２３４５６７８９"[breakIdx]}]枚目`));
+  const pos4 = firstIndex(new RegExp(`[${breakIdx + 1}${"０１２３４５６７８９"[breakIdx + 1]}]枚目`));
+  // 中盤の離脱防止フックは常識破壊のカードをめくる直前。めくった後に出ていたら場所違い
   const MID = /(ここからが今日(一番|いちばん)大事|この先は[、]?流し見|次のカードから話が大きく変わ|目を離さないでください|流し見だと受け取りきれない|釘を刺して|一つだけ注意|ひとつだけ注意|油断しないで)/g;
   // 3枚目の「めくった後」= 3枚目の宣言より後に正位置／逆位置が出た位置より後
   const reveal3 = (() => { if (pos3 < 0) return -1; const m = t.slice(pos3).match(/正位置|逆位置/); return m && m.index !== undefined ? pos3 + m.index : -1; })();
   for (const m of t.matchAll(MID)) {
     const i = m.index ?? 0;
     if (reveal3 >= 0 && i > reveal3 && (pos4 < 0 || i < pos4)) {
-      items.push({ name: "中盤フックの場所違い（3枚目をめくった後）", status: "fail",
+      items.push({ name: `中盤フックの場所違い（${breakIdx}枚目をめくった後）`, status: "fail",
         comment: `離脱防止の一言が、3枚目をめくった後に出ています。本来は3枚目をめくる直前です。該当: 「${sentenceOf(t, i)}」`,
         suggestion: "この文を3枚目の登場（「3枚目、いきます」等）の直前に移し、めくった後には置かない" });
       break;
