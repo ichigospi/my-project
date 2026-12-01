@@ -66,3 +66,11 @@ export function replaceWorldview(text: string): string {
   for (const f of FOREIGN_WORLDVIEW) s = s.replace(new RegExp(f.re.source, "g"), f.replace);
   return s;
 }
+
+// 決め台詞の表記ゆれを機械的に直す（生成・修正の出口で必ず通す）。AIは「最幸」を誤字と判断して「最高」に戻しがちなため
+export function normalizeFixedPhrases(text: string): string {
+  return (text || "")
+    .replace(/最高の未来へと/g, "最幸の未来へと")
+    .replace(/最高の未来へ、?一歩/g, "最幸の未来へと、一歩")
+    .replace(/また、?ここでお会いしましょう(ね)?[。！]?(?=\s*$)/m, "またここで、お会いしましょうね。");
+}

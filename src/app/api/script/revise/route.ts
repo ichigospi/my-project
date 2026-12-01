@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { worldviewPromptBlock } from "@/lib/worldview";
+import { worldviewPromptBlock, normalizeFixedPhrases } from "@/lib/worldview";
 import { normalizeAiModel, parseAiSpec, geminiPreamble } from "@/lib/ai-model";
 import { countCardReveals } from "@/lib/tarot-draw";
 import { blacklistPromptBlock } from "@/lib/qc-blacklist";
@@ -154,7 +154,7 @@ ${numberedParagraphs(paras)}
     const result = applyParagraphEdits(String(script), safeEdits, { minKeepRatio: 0.6, allowDelete: false, minTotalRatio: 0.93 });
     let summary = summarizeApply(result);
     if (safeEdits.length < edits.length) summary += `\n⚠ 骨組みに無いカードを足す差し替え${edits.length - safeEdits.length}件は適用しませんでした`;
-    return NextResponse.json({ script: `${result.script}\n\n---修正箇所---\n${summary}`, applied: result.applied.length, unmatched: result.rejected.length, changes: result.applied.map((a) => ({ index: a.index, reason: a.reason, before: a.before, after: a.after })) });
+    return NextResponse.json({ script: `${normalizeFixedPhrases(result.script)}\n\n---修正箇所---\n${summary}`, applied: result.applied.length, unmatched: result.rejected.length, changes: result.applied.map((a) => ({ index: a.index, reason: a.reason, before: a.before, after: a.after })) });
   }
 
   const prompt = `あなたはプロのスピーチマーケター兼YouTube台本ライターです。
@@ -253,7 +253,7 @@ ${script}`;
     }
 
     // 既存クライアントの分割仕様（"---修正箇所---"）に合わせて返す
-    return NextResponse.json({ script: `${result}\n\n---修正箇所---\n${summary}`, applied: applied.length, unmatched: unmatched.length });
+    return NextResponse.json({ script: `${normalizeFixedPhrases(result)}\n\n---修正箇所---\n${summary}`, applied: applied.length, unmatched: unmatched.length });
   } catch {
     return NextResponse.json({ error: "修正に失敗しました" }, { status: 500 });
   }
