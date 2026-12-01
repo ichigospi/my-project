@@ -453,7 +453,7 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
                       {hist.map((h, idx) => (
                         <li key={idx} className="flex items-center justify-between gap-3 bg-white rounded-lg p-2.5 border border-gray-100">
                           <div className="text-sm text-gray-700 min-w-0">
-                            <span className="font-medium">{new Date(h.at).toLocaleString("ja-JP")}</span>
+                            <span className="font-medium">{new Date(h.at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}</span>
                             <span className="ml-2 text-xs text-gray-500">{label(h.field)} / {h.text.replace(/\s/g, "").length.toLocaleString()}字</span>
                             <p className="text-xs text-gray-400 truncate">{h.text.slice(0, 60)}…</p>
                           </div>
@@ -482,8 +482,8 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
                           .map((f) => (
                             <li key={`${idx}-${f}`} className="flex items-center justify-between gap-3 bg-white rounded-lg p-2.5 border border-gray-100">
                               <div className="text-sm text-gray-700 min-w-0">
-                                <span className="font-medium">{h.at ? new Date(h.at).toLocaleString("ja-JP") : "日時不明"}</span>
-                                <span className="ml-2 text-xs text-gray-500">{label(f)} / {(h[f] as string).replace(/\s/g, "").length.toLocaleString()}字{h.savedAt ? `（退避: ${new Date(h.savedAt).toLocaleString("ja-JP")}）` : ""}</span>
+                                <span className="font-medium">{h.at ? new Date(h.at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" }) : "日時不明"}</span>
+                                <span className="ml-2 text-xs text-gray-500">{label(f)} / {(h[f] as string).replace(/\s/g, "").length.toLocaleString()}字{h.savedAt ? `（退避: ${new Date(h.savedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}）` : ""}</span>
                                 <p className="text-xs text-gray-400 truncate">{(h[f] as string).slice(0, 60)}…</p>
                               </div>
                               <button onClick={() => { if (confirm("この版を編集欄に読み込みますか？（今の編集内容は置き換わります）")) { setDraft(h[f] as string); setHistoryOpen(false); } }}
@@ -604,7 +604,7 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
               className="px-4 py-2 rounded-lg bg-purple-600 text-white text-sm font-medium hover:bg-purple-700 disabled:opacity-50">
               {sumLoading ? "AIが読んでいます…" : summaryValid ? "🔍 修正ポイントを作り直す" : summary ? "🔍 修正ポイントを出す（台本が変わっています）" : "🔍 修正ポイントを出す"}
             </button>
-            {summary && <span className="text-xs text-gray-400">{new Date(summary.at).toLocaleString("ja-JP")} 作成</span>}
+            {summary && <span className="text-xs text-gray-400">{new Date(summary.at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })} 作成</span>}
             {sumError && <span className="text-xs text-red-600">{sumError}</span>}
             {summaryValid && items.length === 0 && <span className="text-xs text-gray-500">根本的な直しは見つかりませんでした（細かい直しだけ）</span>}
           </div>
@@ -762,7 +762,7 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
       {project.submittedScript && (
         <div className="bg-card-bg rounded-xl p-4 border border-violet-100 mb-6">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-            <h3 className="font-semibold text-sm">📚 添削から学んだこと{project.reviewLearn ? `（${new Date(project.reviewLearn.at).toLocaleString("ja-JP")}）` : ""}</h3>
+            <h3 className="font-semibold text-sm">📚 添削から学んだこと{project.reviewLearn ? `（${new Date(project.reviewLearn.at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}）` : ""}</h3>
             <button onClick={runLearn} disabled={learning || !reviewed.trim()} className="px-3 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-bold hover:bg-violet-700 disabled:opacity-50">
               {learning ? "分析中..." : project.reviewLearn ? "もう一度分析する" : "添削の差分から学ぶ"}
             </button>
