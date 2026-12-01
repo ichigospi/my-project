@@ -661,3 +661,16 @@ model RevenueEntry {
 
   @@index([date])
 }
+
+// ===== 売上スナップ（SNS用の売上カード） =====
+// 1日1行。今日の売上・その月の総売上・累計売上をそのまま保存し、カードに表示する。
+// 金額は BigInt（Int の約21億円の上限を避ける）。
+model SalesSnap {
+  id        String   @id @default(cuid())
+  date      String   @unique // YYYY-MM-DD
+  today     BigInt   @default(0) // 今日の売上
+  month     BigInt   @default(0) // その月の総売上
+  total     BigInt   @default(0) // 累計売上
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
