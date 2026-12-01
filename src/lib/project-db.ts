@@ -9,7 +9,8 @@
 
 const DB_NAME = "fortune_yt_projects";
 const STORE = "projects";
-const VERSION = 1;
+const HISTORY_STORE = "scriptHistory"; // 上書き前の台本本文（企画IDごと）。localStorage は容量不足で消えるため IndexedDB に置く
+const VERSION = 2;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -29,6 +30,7 @@ function openDb(): Promise<IDBDatabase> {
       const req = indexedDB.open(DB_NAME, VERSION);
       req.onupgradeneeded = () => {
         if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE, { keyPath: "id" });
+        if (!req.result.objectStoreNames.contains(HISTORY_STORE)) req.result.createObjectStore(HISTORY_STORE, { keyPath: "id" });
       };
       req.onsuccess = () => {
         const db = req.result;
@@ -89,5 +91,31 @@ export async function idbCount(): Promise<number> {
     const req = tx.objectStore(STORE).count();
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
+  });
+}
+
+// --- 台本履歴（上書き前の本文）。企画IDをキーに、スナップショットの配列を1レコードで持つ ---
+export interface HistoryRecord<S> { id: string; snaps: S[] }
+
+export async function idbGetHistory<S>(projectId: string): Promise<S[]> {
+  const db = await openDb();
+  if (!db.objectStoreNames.contains(HISTORY_STORE)) return [];
+  return new Promise<S[]>((resolve, reject) => {
+    const tx = db.transaction(HISTORY_STORE, "readonly");
+    const req = tx.objectStore(HISTORY_STORE).get(projectId);
+    req.onsuccess = () => resolve(((req.result as HistoryRecord<S> | undefined)?.snaps) || []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function idbPutHistory<S>(projectId: string, snaps: S[]): Promise<void> {
+  const db = await openDb();
+  if (!db.objectStoreNames.contains(HISTORY_STORE)) return;
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(HISTORY_STORE, "readwrite");
+    tx.objectStore(HISTORY_STORE).put({ id: projectId, snaps } as HistoryRecord<S>);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
   });
 }

@@ -1,7 +1,7 @@
 // 台本プロジェクト管理 & 関連データストア
 
 import { nowIso } from "./server-clock";
-import { idbAvailable, idbLoadAll, idbPutMany, idbDeleteMany, resetProjectDb } from "./project-db";
+import { idbAvailable, idbLoadAll, idbPutMany, idbDeleteMany, resetProjectDb, idbGetHistory, idbPutHistory } from "./project-db";
 
 // ===== ジャンル・スタイル =====
 export type Genre = "love" | "money" | "general" | "relationship";
@@ -910,34 +910,58 @@ export function migrateProjectChannelIds(migrations: Record<string, string>): vo
   if (changed.length > 0) { projectsCache = next; persistProjects(changed); }
 }
 
-// --- 台本の履歴（上書きで消えた台本を復元するための安全網。この端末の localStorage に企画ごと最大10件） ---
+// --- 台本の履歴（上書きで消えた台本を復元するための安全網） ---
+// 保存先は IndexedDB（企画ごと最大10件）。以前は localStorage に置いていたが、容量不足の掃除で丸ごと消える・
+// 書き込みが静かに失敗する、で肝心なときに残っていなかった。localStorage の旧データは読み出しだけ続ける
 const SCRIPT_HISTORY_KEY = "fortune_yt_script_history";
+const HISTORY_PER_PROJECT = 10;
 export type ScriptHistoryField = "generatedScript" | "submittedScript" | "reviewedScript";
 export interface ScriptSnapshot { at: string; field: ScriptHistoryField; text: string; status?: string }
 type ScriptHistoryMap = Record<string, ScriptSnapshot[]>;
-function readScriptHistory(): ScriptHistoryMap {
+const historyCache = new Map<string, ScriptSnapshot[]>();   // 企画ID → スナップショット（IndexedDB から読んだ分＋この画面で足した分）
+const historyLoaded = new Set<string>();
+function readLegacyScriptHistory(): ScriptHistoryMap {
   if (typeof window === "undefined") return {};
   try { return JSON.parse(localStorage.getItem(SCRIPT_HISTORY_KEY) || "{}"); } catch { return {}; }
 }
+function mergeSnaps(...lists: ScriptSnapshot[][]): ScriptSnapshot[] {
+  const out: ScriptSnapshot[] = [];
+  for (const l of lists) for (const s of l) if (!out.some((x) => x.field === s.field && x.text === s.text)) out.push(s);
+  return out.sort((a, b) => a.at.localeCompare(b.at)).slice(-HISTORY_PER_PROJECT);
+}
+// 同期読み（メモリにある分）。IndexedDB の分は loadScriptHistory() を一度呼ぶと入る
 export function getScriptHistory(projectId: string): ScriptSnapshot[] {
-  return (readScriptHistory()[projectId] || []).slice().sort((a, b) => b.at.localeCompare(a.at));
+  const legacy = readLegacyScriptHistory()[projectId] || [];
+  return mergeSnaps(historyCache.get(projectId) || [], legacy).slice().sort((a, b) => b.at.localeCompare(a.at));
+}
+// IndexedDB から読み込んでメモリに合流させる（画面の履歴パネルを開くときに呼ぶ）
+export async function loadScriptHistory(projectId: string): Promise<ScriptSnapshot[]> {
+  if (typeof window !== "undefined" && idbAvailable()) {
+    try {
+      const fromDb = await idbGetHistory<ScriptSnapshot>(projectId);
+      historyCache.set(projectId, mergeSnaps(historyCache.get(projectId) || [], fromDb));
+      historyLoaded.add(projectId);
+    } catch (e) { console.warn("[history] load failed:", e); }
+  }
+  return getScriptHistory(projectId);
 }
 function pushScriptSnapshots(projectId: string, snaps: ScriptSnapshot[]) {
   if (typeof window === "undefined" || snaps.length === 0) return;
-  try {
-    const map = readScriptHistory();
-    const list = map[projectId] || [];
-    for (const snap of snaps) {
-      if (list.some((x) => x.field === snap.field && x.text === snap.text)) continue; // 同一内容は重複保存しない
-      list.push(snap);
-    }
-    map[projectId] = list.slice(-5);
-    const ids = Object.keys(map);
-    if (ids.length > 10) for (const id of ids.slice(0, ids.length - 10)) delete map[id];
-    localStorage.setItem(SCRIPT_HISTORY_KEY, JSON.stringify(map));
-  } catch (e) {
-    console.warn("[history] save failed:", e);
-  }
+  const next = mergeSnaps(historyCache.get(projectId) || [], readLegacyScriptHistory()[projectId] || [], snaps);
+  historyCache.set(projectId, next);
+  if (!idbAvailable()) return;
+  // まだ IndexedDB の分を読んでいなければ、読んでから合流して書く（古い分を消さない）
+  const write = async () => {
+    try {
+      if (!historyLoaded.has(projectId)) {
+        const fromDb = await idbGetHistory<ScriptSnapshot>(projectId);
+        historyLoaded.add(projectId);
+        historyCache.set(projectId, mergeSnaps(fromDb, historyCache.get(projectId) || []));
+      }
+      await idbPutHistory(projectId, historyCache.get(projectId) || []);
+    } catch (e) { console.warn("[history] save failed:", e); }
+  };
+  void write();
 }
 
 // --- ブラウザ保存領域（localStorage）の容量対策 ---

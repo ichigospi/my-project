@@ -16,7 +16,7 @@ import { getProfileByChannel, getAnalyses } from "@/lib/script-analysis-store";
 import { getApiKey } from "@/lib/channel-store";
 import { getAiModel } from "@/lib/ai-model";
 import type { ScriptProject, ReviewComment, RuleProposal, FbVideo, FbInstruction, ReviewLearn, ReviewSummary, ReviewSummaryItem } from "@/lib/project-store";
-import { getScriptHistory } from "@/lib/project-store";
+import { getScriptHistory, loadScriptHistory } from "@/lib/project-store";
 import TarotCardGallery from "@/components/TarotCardGallery";
 import { paraDiff, diffStats, inlineDiff } from "@/lib/para-diff";
 
@@ -130,6 +130,8 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
   }
 
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyTick, setHistoryTick] = useState(0); // IndexedDB から履歴を読み終えたら再描画
+  useEffect(() => { if (historyOpen) void loadScriptHistory(project.id).then(() => setHistoryTick((t) => t + 1)); }, [historyOpen, project.id]);
   // サーバー側の履歴（上書きで消えた台本の復元用。サーバーは本文が変わるたびに前の版を最大8件退避している）
   type ServerSnap = { at: string; savedAt: string; status?: string; title?: string; generatedScript?: string; submittedScript?: string; reviewedScript?: string };
   const [serverHist, setServerHist] = useState<ServerSnap[] | null>(null);
@@ -438,6 +440,7 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
               {historyOpen ? "▲ 履歴を閉じる" : "🕘 履歴から復元（上書きで消えた台本を戻す）"}
             </button>
             {historyOpen && (() => {
+              void historyTick;
               const hist = getScriptHistory(project.id);
               const label = (f: string) => (f === "reviewedScript" ? "添削後" : f === "submittedScript" ? "提出時" : "台本出力");
               return (
