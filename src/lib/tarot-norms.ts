@@ -80,6 +80,7 @@ const PLACEMENT: Record<string, { where: string; note?: string }> = {
   mid_hooks: { where: "3枚目をめくる直前（1回）", note: "カードをめくった後には置かない。前のカードの内容と矛盾する前置きにしない" },
   strawmen: { where: "3枚目（仮想敵）" },
   break_styles: { where: "3枚目（常識破壊の転換）" },
+  break_entry: { where: "3枚目（常識破壊の①＝常識の提示の仕方）", note: "「よく言われますよね」で始めない" },
   endingMeaning: { where: "「終わり」系のカード（死神・塔・ソードの3・ソードの10・カップの5等）が出た枚", note: "該当カードが無ければ使わない" },
   advice: { where: "4枚目（解決策の役割のカード）", note: "アドバイスは1種類だけ。複数のワークを重ねない" },
   futureScale: { where: "最後のカード（理想の未来の規模）" },
