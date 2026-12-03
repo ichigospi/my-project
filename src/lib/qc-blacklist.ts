@@ -557,6 +557,23 @@ export function scanTemperature(script: string): QualityCheckItem[] {
 }
 
 // 文章の癖の機械判定（語尾の偏り・接続語の連打・絵柄説明の定型・同語反復）
+// 常識破壊パートの定型句（連続する台本で同じ転換の言い回しになっている）
+const BREAK_STOCK_PHRASES: { re: RegExp; label: string }[] = [
+  { re: /今までの常識を(ひっくり返|くつがえ|覆)し/g, label: "ここで今までの常識をひっくり返しますね" },
+  { re: /私には(まったく|全く|真)?逆に視え/g, label: "私には（まったく）逆に視えています" },
+  { re: /本当は真逆/g, label: "本当は真逆なんです" },
+  { re: /責める必要は(まったく|全く)?(ありません|ないんです|ない)/g, label: "責める必要はまったくありません" },
+  { re: /よく言われますよね/g, label: "よく言われますよね（常識の提示の入り）" },
+];
+export function scanBreakStockPhrases(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  const hit = BREAK_STOCK_PHRASES.filter((p) => p.re.test(t)).map((p) => p.label);
+  if (hit.length === 0) return [];
+  return [{ name: `常識破壊の定型句: ${hit.length}種`, status: "warn",
+    comment: `「${hit.join("」「")}」は最近の台本で毎回同じ転換の言い回しになっています`,
+    suggestion: "転換の合図は抽選された型の切り口の言葉で作る（内心のセリフの出どころを問う／絵柄の一点から問う／鑑定士の昔の勘違いから入る）。着地も型に従い、「頑張らなくていい」に収束させない" }];
+}
+
 export function scanStyleHabits(script: string): QualityCheckItem[] {
   const items: QualityCheckItem[] = [];
   const t = script.replace(/\s+/g, "");
@@ -1166,6 +1183,7 @@ export function runMechanicalChecks(script: string, approvedScripts?: string[], 
     ...soften(scanRetentionLoss(script)),
     ...soften(scanTemperature(script)),
     ...soften(scanStyleHabits(script)),
+    ...scanBreakStockPhrases(script),
     ...soften(scanConsecutive(script, approvedScripts || [])),
     ...soften(findRepeatedSentences(script, approvedScripts || [])),
     ...soften(scanRepeatedEpisode(script)),
