@@ -370,7 +370,7 @@ export const STRUCTURE_GUIDE: Record<"tarot" | "healing", { label: string; block
         flow: [
           { title: "冒頭の言葉の短い回収", desc: "最初に置いたキーワードを一言で。" },
           { title: "テーマの結論", desc: "「あなたの恋は、まもなく大逆転の時を迎えます。私には、もう視えていますからね」。" },
-          { title: "締め", desc: "「それではまたここで、お会いしましょう」。" },
+          { title: "締め", desc: "最幸の未来へ一緒に一歩、の趣旨を毎回違う言い回しで。最後の一文だけは固定で「以上、アリサでした」。" },
         ],
         points: [], memo: "",
         eduIds: ["circle", "retention"],

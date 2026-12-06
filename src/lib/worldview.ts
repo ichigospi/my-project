@@ -72,5 +72,5 @@ export function normalizeFixedPhrases(text: string): string {
   return (text || "")
     .replace(/最高の未来へと/g, "最幸の未来へと")
     .replace(/最高の未来へ、?一歩/g, "最幸の未来へと、一歩")
-    .replace(/また、?ここでお会いしましょう(ね)?[。！]?(?=\s*$)/m, "またここで、お会いしましょうね。");
+    .replace(/以上、?\s*アリサでした[。！!]?(?=\s*$)/m, "以上、アリサでした！");
 }
