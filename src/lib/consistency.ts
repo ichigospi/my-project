@@ -30,7 +30,7 @@ export function buildConsistencyPrompt(script: string, ctx?: ConsistencyContext,
 
 【触らないもの】
 - 問題の無い段落（1文字も変えない）
-- カード名・向き・枚数・順番、背骨（主張・中心メタファー・冒頭の約束）、固定句、決め台詞
+- カード名・向き・枚数・順番、背骨（主張・中心メタファー・冒頭の約束）、最後のカードの格上げ、最後の一文（以上、アリサでした）
 - 段落の字数（直した段落も元の字数の±20%に収める。全体の字数を減らさない）
 ${b ? `\n【背骨】主張: ${b.theme || "—"}／中心メタファー: ${b.metaphor || "—"}／冒頭の約束: ${b.promise || "—"}` : ""}${ctx?.cards?.length ? `\n【カード】${ctx.cards.map((c, i) => `${i + 1}枚目 ${c.name}（${c.orientation}）`).join("、")}` : ""}
 ${ctx?.techniqueBrief ? `\n${ctx.techniqueBrief.slice(0, 3000)}\n` : ""}

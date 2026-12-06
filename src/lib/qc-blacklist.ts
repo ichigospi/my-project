@@ -41,7 +41,6 @@ export const QC_BLACKLIST: BlacklistRule[] = [
   { pattern: /受け取る準備ができた[」』]と告げた/, level: "warn", reason: "魂の正当化の定型（3〜4回に1回のみ）", fix: "採用した選民フックの切り口に合わせた正当化に" },
   { pattern: /[0-9０-９]+パーセントもいない/, level: "track", reason: "中盤フック「上位◯%」の使い回し", fix: "別の中盤フックの型に" },
   { pattern: /朝からそわそわ/, level: "track", reason: "熱量表現の使い回し", fix: "別の熱量表現に" },
-  { pattern: /本来のあなたに戻る/, level: "track", reason: "波長合わせ型が抽選された回のみ可", fix: "他の型なら言い換える" },
   { pattern: /頭では(もう)?答えが出ているのに/, level: "track", reason: "前回台本の文の流用", fix: "別の言い回しに" },
   { pattern: /執着を手放しなさい/, level: "track", reason: "仮想敵「占い師テンプレ型」の定型", fix: "抽選で指定された仮想敵に従う" },
   { pattern: /カードを([二三四五六七八九十]|[2-9２-９][0-9０-９]*)枚|(?<![0-9０-９])([二三四五六七八九十]|[2-9２-９][0-9０-９]*)枚(のカード|引き|を引)/, label: "カードを5枚引きます／5枚のカード", level: "fail", reason: "枚数の明言（「カードを5枚引きます」等）は禁止", fix: "「カードを順番に引いていきます」のように枚数を言わない" },
@@ -61,7 +60,7 @@ export const QC_BLACKLIST: BlacklistRule[] = [
   { pattern: /「?あの日」?(というの)?が、?(まさに)?今日/, level: "track", reason: "既成事実の締め「あの日が今日」の使い回し", fix: "「その分岐点が、まさに今日です」等、言い方を変えるか今回は省く" },
   { pattern: /最初にお伝えしたこと、覚えていますか/, level: "track", reason: "冒頭の予言を全文引用で回収する型の使い回し", fix: "今回は回収を省くか、短い一言で（「3日後、楽しみにしていてくださいね」）" },
   { pattern: /それでは、ここから。/, level: "track", reason: "決め台詞前の切り出しの使い回し", fix: "省く" },
-  { pattern: /最高の未来へ/, level: "fail", reason: "決め台詞の表記違い（正しくは「最幸の未来」）", fix: "「一緒に最幸の未来へと、一歩を踏み出していきましょう」" },
+  { pattern: /最高の未来へ/, level: "fail", reason: "締めの表記違い（正しくは「最幸の未来」）", fix: "「最幸の未来へ」の表記にする（言い回しは自由）。「一緒に最幸の未来へと、一歩を踏み出していきましょう」" },
   { pattern: /あなたには.{0,25}(クセ|癖)があ/, level: "fail", reason: "欠点の断定（視聴者を責める言い方）", fix: "「〜してしまうこと、ありませんでしたか」の問いかけ形に" },
   { pattern: /見てください[。、]この(カード|絵)/, level: "fail", reason: "倒置（動詞を先に言って目的語を後から足す）", fix: "「このカードの〜を見てください」の語順に" },
   { pattern: /、と。/, level: "fail", reason: "引用の後置（「〜と言っています。〜、と。」の倒置）", fix: "引用を動詞の前に置く（「〜、と伝えているんです」）" },
@@ -406,13 +405,21 @@ export function scanDrawSpecCompliance(script: string, drawSpec?: string): Quali
   return items;
 }
 
-// 固定句の欠落: 最後のカードの「守護天使様が今、このカードを運んでくださいました」／決め台詞
+// 最後のカードの格上げ: 「守護天使様がこのカードを運んできた」の意味づけは最後のカードだけ。毎回同じ文（固定句）は禁止。最後の一文は「以上、アリサでした」固定
 export function scanFixedPhrases(script: string): QualityCheckItem[] {
   const t = script.replace(/\s+/g, "");
   const items: QualityCheckItem[] = [];
-  const fixedAt = t.search(/守護天使様が.{0,24}運んで/);
+  if (/守護天使様が今、このカードをあなたのために運んでくださいました/.test(t)) {
+    items.push({ name: "固定句（毎回同じ文）: 最後のカードの格上げ", status: "warn", comment: "「守護天使様が今、このカードをあなたのために運んでくださいました」の同じ文が使われています。固定句は禁止です",
+      suggestion: "意味（守護天使様がこの1枚を運んできた）は残して、言い回しを毎回作る" });
+  }
+  if (!/以上、?アリサでした[。！!]?$/.test(t)) {
+    items.push({ name: "最後の一文: 「以上、アリサでした」で終わっていない", status: "warn", comment: "台本の最後の一文だけは固定です",
+      suggestion: "締めの言い回しは自由にして、最後の一文を「以上、アリサでした」にする" });
+  }
+  const fixedAt = t.search(/守護天使様が.{0,24}(運んで|届けて|持ってきて)/);
   if (fixedAt < 0) {
-    items.push({ name: "固定句: 最後のカードの導入", status: "warn", comment: "「守護天使様が今、このカードをあなたのために運んでくださいました」が見当たりません", suggestion: "最後のカードの直前に固定句を入れる" });
+    items.push({ name: "最後のカードの格上げ: 見当たらない", status: "warn", comment: "最後のカードに「守護天使様がこの1枚を運んできた」の意味づけが見当たりません（言い回しは自由）", suggestion: "最後のカードの直前に固定句を入れる" });
   } else {
     // 固定句は最後のカード専用。固定句の後（まとめより前）にまだ別のカードをめくっていたら、途中のカードで使っている
     let rest = t.slice(fixedAt);
@@ -425,9 +432,9 @@ export function scanFixedPhrases(script: string): QualityCheckItem[] {
     const laterN = later ? Number(String(later[1]).replace(/[１-９]/g, (d) => String("１２３４５６７８９".indexOf(d) + 1)).replace("枚目", "")) : 0;
     // 固定句の直後に最後のカード（最大番号）をめくるのは正しい使い方
     if (later && laterN < maxOrdinal) {
-      items.push({ name: "固定句: 最後のカード以外で使用", status: "warn",
-        comment: `「守護天使様が運んでくださった」の固定句の後に、まだ「${later[1]}」をめくっています。この句は最後のカードだけに使う決まりです（途中で使うと最後の重みが消える）`,
-        suggestion: "途中のカードの格上げは別の言い方にし、固定句は最後のカードの直前に移す" });
+      items.push({ name: "最後のカードの格上げ: 最後のカード以外で使用", status: "warn",
+        comment: `「守護天使様が運んできた」の格上げの後に、まだ「${later[1]}」をめくっています。この意味づけは最後のカードだけに使う決まりです（途中で使うと最後の重みが消える）`,
+        suggestion: "途中のカードの格上げは別の言い方にし、守護天使様が運んできた意味づけは最後のカードに移す" });
     }
   }
   // 決め台詞「一緒に最幸の未来へと」は毎回入れないローテーション運用に変更（欠けていても指摘しない。3本連続は scanConsecutive で止める）
@@ -572,6 +579,19 @@ export function scanBreakStockPhrases(script: string): QualityCheckItem[] {
   return [{ name: `常識破壊の定型句: ${hit.length}種`, status: "warn",
     comment: `「${hit.join("」「")}」は最近の台本で毎回同じ転換の言い回しになっています`,
     suggestion: "転換の合図は抽選された型の切り口の言葉で作る（内心のセリフの出どころを問う／絵柄の一点から問う／鑑定士の昔の勘違いから入る）。着地も型に従い、「頑張らなくていい」に収束させない" }];
+}
+
+// 無料鑑定の案内は「テレビ・パソコンはQRコード／スマホは概要欄」の2通りを必ず言う
+export function scanDeviceCta(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  if (!/概要欄|LINE/.test(t)) return [];
+  const hasQr = /QRコード|ＱＲコード|二次元コード/.test(t);
+  const hasSmart = /スマホ[^。]{0,20}(概要欄|リンク)|概要欄[^。]{0,20}(タップ|リンク)/.test(t);
+  if (hasQr && hasSmart) return [];
+  const missing = [!hasQr ? "テレビ・パソコン向け（画面のQRコード）" : "", !hasSmart ? "スマホ向け（概要欄のリンクをタップ）" : ""].filter(Boolean);
+  return [{ name: "無料鑑定の導線: デバイス別の案内が無い", status: "warn",
+    comment: `${missing.join("と")}の案内が見当たりません。無料鑑定の案内は2通りを必ず言う決まりです`,
+    suggestion: "「テレビやパソコンで見ている方は画面のQRコードにスマホのカメラをかざす／スマホの方は概要欄のリンクをタップ」の2通りを、毎回違う言い回しで入れる" }];
 }
 
 export function scanStyleHabits(script: string): QualityCheckItem[] {
@@ -1184,6 +1204,7 @@ export function runMechanicalChecks(script: string, approvedScripts?: string[], 
     ...soften(scanTemperature(script)),
     ...soften(scanStyleHabits(script)),
     ...scanBreakStockPhrases(script),
+    ...scanDeviceCta(script),
     ...soften(scanConsecutive(script, approvedScripts || [])),
     ...soften(findRepeatedSentences(script, approvedScripts || [])),
     ...soften(scanRepeatedEpisode(script)),
