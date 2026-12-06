@@ -71,7 +71,7 @@ const PLACEMENT: Record<string, { where: string; note?: string }> = {
   opening_hooks: { where: "オープニング（最後のカード予告と一緒に、離脱防止の理由づけとして1回）" },
   negpos: { where: "オープニング付近（1回）" },
   comment_cta: { where: "オープニングの軽CTA（コメント）", note: "台本全体でコメントを頼むのはここ1回。終盤では「まだ書いていない方は」の1文まで。秘密の合図型のときだけ終盤（最後のカードの後、案内の前）" },
-  light_cta: { where: "オープニングの軽CTA（高評価・登録）", note: "意味づけはコメントCTAと分ける" },
+  light_cta: { where: "オープニングの軽CTA（高評価・登録）", note: "意味づけはコメントCTAと分ける。当てはまったら型のときだけ3枚目の後に置く（回数は1回のまま）" },
   proofs: { where: "1枚目（1回だけ）", note: "他のカードでは的中演出をしない" },
   bodySense: { where: "1枚目の言い当て（1つ）" },
   scenes: { where: "言い当ての場面（1つ目は1枚目、2つ目は2枚目）", note: "言い当ては台本全体で2〜3個まで" },

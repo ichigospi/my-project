@@ -500,8 +500,9 @@ export function scanCommentWordConsistency(script: string): QualityCheckItem[] {
   for (const m of t.matchAll(/コメント欄?に「([^」]{1,20})」/g)) words.add(m[1]);
   for (const m of t.matchAll(/「([^」]{1,20})」と(先に|一言|ひと言|だけ|そっと)?(コメント|書い|残し)/g)) words.add(m[1]);
   for (const m of t.matchAll(/「([^」]{1,20})」(を|の)?(ひと言|一言)?(を)?(残して|書いて|書き込んで)/g)) words.add(m[1]);
-  const list = Array.from(words);
-  if (list.length <= 1) return [];
+  // 絵文字型（絵文字を書かせる型）は、終盤に別の絵文字を置いてよい決まりなので対象外
+  const list = Array.from(words).filter((w) => !/絵文字/.test(w));
+  if (list.length <= 1 || /絵文字(を|で)[^。]{0,16}(書|残|コメント)/.test(t)) return [];
   return [{
     name: `コメントCTAの文言が食い違い（${list.map((w) => `「${w}」`).join("・")}）`,
     status: "fail",
