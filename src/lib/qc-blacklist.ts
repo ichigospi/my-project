@@ -402,6 +402,22 @@ export function scanDrawSpecCompliance(script: string, drawSpec?: string): Quali
         suggestion: "本文のカードを指定どおりの枚数・カード名・向きに直す（骨組みのカードが正。足したカードは外し、向きを取り違えたカードは読みごと直す）" });
     }
   }
+  // 冒頭の離脱防止に施術系の型が割り当てられたのに、本文が別の型（テーマ損失型など）に寄っている
+  const hookLine = drawSpec.match(/オープニングの離脱阻止[:：]\s*「【([^】]+)】/);
+  if (hookLine) {
+    const head = script.replace(/\s+/g, "").slice(0, 2200);
+    const KEYS: Record<string, RegExp> = {
+      "周波数型": /周波数|神氣|波動|エネルギー/, "周波数途切れ型（損失回避）": /周波数|神氣|波動|エネルギー/,
+      "エネルギー伝達型": /エネルギー|満ち|込め/, "変化体感型": /軽く|すっと|変化を感じ|確かめ/,
+      "視聴中の身体の合図型（施術系）": /あくび|温か|まぶた|合図/,
+    };
+    const re = KEYS[hookLine[1]];
+    if (re && !re.test(head)) {
+      items.push({ name: `抽選指定の離脱防止（${hookLine[1]}）が冒頭に見当たらない`, status: "warn",
+        comment: "施術系の離脱防止が割り当てられていますが、冒頭にその言い方（周波数・エネルギー・体感・身体の合図）が見当たりません。テーマ損失型に寄せて書き換えた可能性があります",
+        suggestion: "割り当てられた型のまま、効果が「入る・現れる・軽くなる」側の言い方で冒頭に1回置く（脅しにはしない）" });
+    }
+  }
   if (/霊聴（未来の相手のセリフ）/.test(drawSpec) && !/守護天使様を通して/.test(script)) {
     items.push({ name: "霊聴の導入が指定どおりでない", status: "warn", comment: "相手のセリフを「その人からのメッセージが、守護天使様を通して伝わってきました」の導入なしで語っています", suggestion: "指定の導入文を付けてからセリフを置く" });
   }
@@ -1360,7 +1376,7 @@ export function scanPersonCountMix(script: string): QualityCheckItem[] {
 // 複数・場合分けの呼びかけ（「〜な方なら」「〜の方は」「〜な人なら」）。復縁両取りの指定分岐は対象外
 export function scanConditionalAddress(script: string): QualityCheckItem[] {
   const t = script.replace(/\s+/g, "");
-  const ALLOW = /戻ってくる人|離れた人がいる|新しい出会いを待っている人|顔が浮かんだ|当たっていた|当てはまらない|該当しな|星座/;
+  const ALLOW = /戻ってくる人|離れた人がいる|新しい出会いを待っている人|顔が浮かんだ|当たっていた|当てはまらない|該当しな|星座|今も連絡|途切れて|連絡先を知ら|しばらく離れて|今も会えて|まだ出会って|形(です|で届|で来)/;
   const hits: string[] = [];
   for (const m of t.matchAll(/[^。、「」]{2,18}(な方|の方|な人|の人|という方|という人)(なら|は、|には|であれば|だったら)/g)) {
     const sent = sentenceOf(t, m.index ?? 0);
