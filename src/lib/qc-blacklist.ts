@@ -1112,7 +1112,8 @@ export function scanOccurrenceLimits(script: string): QualityCheckItem[] {
     comment: `「早い人は◯日後」型の時期が3回以上出ています。本編で1回、まとめで1回まで。該当:\n${timelines.map((s) => `「${s}」`).join("\n")}`,
     suggestion: "本編の1回とまとめの1回だけ残し、他は削除する" });
   // 3段階テンプレ（早い人は→多くの人は→慎重な人は／◯日後→◯日後→◯日で）は使わない
-  const stage3 = /早い人は[^。]{0,40}。[^。]{0,60}(多くの人|普通の人|ほとんどの人)は[^。]{0,40}。[^。]{0,60}(慎重な人|遅い人|ゆっくりな人)は/.test(t)
+  const stage3 = /早い(人|方)(は|で|なら)[^。]{0,40}。[^。]{0,60}(多くの人|普通の人|ほとんどの人|多くの方)(は|なら)[^。]{0,40}。[^。]{0,60}(慎重な人|遅い人|ゆっくりな人|慎重な方)(は|なら)/.test(t)
+    || (/早い(人|方)(は|で|なら)[^。]{0,16}[0-9０-９]+分後/.test(t) && /[0-9０-９]のつく日/.test(t))
     || /[0-9０-９]+日後[^。]{0,30}。[^。]{0,40}[0-9０-９]+日後[^。]{0,30}。[^。]{0,40}[0-9０-９]+日(で|後|目)/.test(t);
   if (stage3) items.push({ name: "時期の3段階テンプレ", status: "fail",
     comment: "「早い人は◯日後→多くの人は◯日後→◯日で出揃う」の3段階進行が使われています。この型は廃止し、割り当てられた型（季節の節目／サイン起点／2幕コントラスト／時間帯）で言います",
@@ -1263,6 +1264,23 @@ export function scanTimingChronology(script: string): QualityCheckItem[] {
       break;
     }
   }
+  // 具体的な日付（◯月◯日）が投稿日より前・直後なら、視聴者が見た時点で過ぎている
+  const seenDates = new Set<string>();
+  for (const m of t.matchAll(/(?<![0-9０-９])([1-9]|1[0-2])月([1-9]|[12][0-9]|3[01])日/g)) {
+    const key = `${m[1]}月${m[2]}日`;
+    if (seenDates.has(key)) continue;
+    seenDates.add(key);
+    const around = t.slice(Math.max(0, (m.index ?? 0) - 12), (m.index ?? 0) + key.length + 12);
+    if (/去年|昨年|あの日|以前|昔|思い出|撮影|収録|今日は/.test(around)) continue;
+    let d = new Date(Date.UTC(post.getUTCFullYear(), Number(m[1]) - 1, Number(m[2])));
+    if (daysBetween(post, d) < -180) d = new Date(Date.UTC(post.getUTCFullYear() + 1, Number(m[1]) - 1, Number(m[2])));
+    const days = daysBetween(post, d);
+    if (days < 10) {
+      items.push({ name: `日付が投稿時には過ぎている・直前（${key}）`, status: "fail",
+        comment: `投稿日は制作から約1週間後（${formatJa(post)}ごろ）の前提です。「${key}」は投稿日から${days}日${days < 0 ? "前" : "後"}で、視聴者が見た時点では過ぎているか直前です。該当: 「${sentenceOf(t, m.index ?? 0)}」`,
+        suggestion: "具体的な日付は使わず、割り当てられた時期の型（季節の節目／サイン起点／2幕コントラスト／時間帯）で言う。節目を使うなら投稿日から10日以上先のものだけ" });
+    }
+  }
   // 月: 制作月の下旬に「今月（＝制作月）」を未来として言うと、投稿時には過ぎている
   if (today.getUTCDate() >= 20) {
     const m = today.getUTCMonth() + 1;
@@ -1376,7 +1394,7 @@ export function scanPersonCountMix(script: string): QualityCheckItem[] {
 // 複数・場合分けの呼びかけ（「〜な方なら」「〜の方は」「〜な人なら」）。復縁両取りの指定分岐は対象外
 export function scanConditionalAddress(script: string): QualityCheckItem[] {
   const t = script.replace(/\s+/g, "");
-  const ALLOW = /戻ってくる人|離れた人がいる|新しい出会いを待っている人|顔が浮かんだ|当たっていた|当てはまらない|該当しな|星座|今も連絡|途切れて|連絡先を知ら|しばらく離れて|今も会えて|まだ出会って|形(です|で届|で来)/;
+  const ALLOW = /戻ってくる人|離れた人がいる|新しい出会いを待っている人|顔が浮かんだ|当たっていた|当てはまらない|該当しな|星座|座の方|まだの方|まだ書いて|今も連絡|途切れて|連絡先を知ら|しばらく離れて|今も会えて|まだ出会って|形(です|で届|で来)/;
   const hits: string[] = [];
   for (const m of t.matchAll(/[^。、「」]{2,18}(な方|の方|な人|の人|という方|という人)(なら|は、|には|であれば|だったら)/g)) {
     const sent = sentenceOf(t, m.index ?? 0);
@@ -1446,7 +1464,7 @@ export function runMechanicalChecks(script: string, approvedScripts?: string[], 
     ...scanProofSpoiler(script),
     ...scanWorldviewItems(script),
     ...scanPositions(script).map((it) => (it.name.startsWith("対比の比喩の場所違い") && it.status === "fail" ? { ...it, status: "warn" as const } : it)),
-    ...scanOccurrenceLimits(script).map((it) => (it.name.startsWith("結果の確定") ? it : it.status === "fail" ? { ...it, status: "warn" as const, comment: `${it.comment || ""}（回数の指摘は警告扱い。直せるなら直す）` } : it)),
+    ...scanOccurrenceLimits(script).map((it) => (it.name.startsWith("結果の確定") || it.name.startsWith("時期の3段階テンプレ") ? it : it.status === "fail" ? { ...it, status: "warn" as const, comment: `${it.comment || ""}（回数の指摘は警告扱い。直せるなら直す）` } : it)),
     ...scanFeelingPresence(script),
     ...scanReshuffle(script),
     ...scanUnknownsVsTiming(script),
