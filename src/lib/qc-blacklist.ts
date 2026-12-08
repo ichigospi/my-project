@@ -5,6 +5,7 @@
 import type { QualityCheckItem } from "@/lib/project-store";
 import { scanWorldviewItems } from "@/lib/worldview";
 import { getScriptBanks, extractDrawnCards, extractCardsFromProse } from "@/lib/tarot-draw";
+import { jstNow, postingDate, nextOccurrence, daysBetween, findEventsInText, formatJa } from "@/lib/timing";
 
 // level: fail=常に禁止（意味不明・ルール違反）／warn=注意／track=繰り返し管理（合格した直近2本の両方で使っていたら3連続→fail。2連続まではOK）
 export interface BlacklistRule { pattern: RegExp; level: "fail" | "warn" | "track"; reason: string; fix?: string; label?: string /* プロンプト表示用の読める形（正規表現が崩しにくいとき） */ }
@@ -21,7 +22,7 @@ export const QC_BLACKLIST: BlacklistRule[] = [
   { pattern: /明日もこの枠が残っている保証/, level: "track", reason: "枠切迫の定型文（禁止）", fix: "抽選で指定された希少性の型（先着順／人数限り／受付縮小 等）に従う" },
   { pattern: /毎日数十件のお申し込み/, level: "track", reason: "枠切迫の定型句", fix: "希少性の型を変える" },
   { pattern: /追(う|いかける|いかけ)の?をやめ.{0,20}途端/, level: "track", reason: "社会的証明の決まり文句「追うのをやめた途端」（言い換え含む）", fix: "きっかけ→行動→結果の筋が通る具体に書き換える" },
-  { pattern: /守護天使様に[、]?(はっきりと)?選ばれた一人/, level: "track", reason: "冒頭の選民宣言「選ばれた一人です」（型の1つ。2連続まで）", fix: "抽選で指定された冒頭の型（お待ちしてました型・既成事実型・直感型 等）に変える" },
+  { pattern: /守護天使様に[、]?(はっきりと)?選ばれた一人/, level: "track", reason: "冒頭の選民宣言「選ばれた一人です」（型の1つ。2連続まで）", fix: "抽選で指定された冒頭の型（断言・緊急撮影型／先出し逆説フック型／サイン直撃スタート型／静かな確信型）に変える" },
   { pattern: /受け取る準備ができ/, level: "track", reason: "魂の正当化の定型（4回に1回のみ。抽選指定が「使わない」なら fail）", fix: "採用した選民フックの切り口で正当化する" },
   { pattern: /その証拠に、?守護天使様/, level: "warn", reason: "「その証拠に」が何の証拠か繋がらない接続（意味不明）", fix: "「守護天使様が今、このカードを運んでくださいました」だけにするか、別の演出に" },
   { pattern: /結婚の話まで進/, level: "track", reason: "実績表現の使い回し", fix: "別の具体（何が・どう変わった）に" },
@@ -34,7 +35,7 @@ export const QC_BLACKLIST: BlacklistRule[] = [
   { pattern: /言い当てさせて(ください|くださいね|もらいます|いただきます)/, level: "fail", reason: "言い当ての前置き（「言い当ててもいいですか」と同じ。言い当ては前置きなしで言う）", fix: "前置きを削除して、場面の描写から入る" },
   { pattern: /(ここで|ここから)回収しますね|回収しますね。/, level: "warn", reason: "台本の設計を口に出すメタ発言（「回収」は構成用語）", fix: "「さっきの〜、覚えていますか」のように視聴者の言葉で言い直す" },
   { pattern: /諦めていた臨時収入|止まっていた入金/, level: "fail", reason: "曖昧で意味の取れない実績表現（禁止）", fix: "何が・どう変わったかの具体（例: 問い合わせが月1件→5件）に" },
-  { pattern: /シャッフルの手が|シャッフルの途中|シャッフル(を)?していたら/, level: "fail", reason: "録画解説調の演出（禁止）", fix: "「お、この1枚出ましたね」等、その場で引いている言い方に" },
+  { pattern: /シャッフルの手が|シャッフルの途中|シャッフル(を)?していたら/, level: "fail", reason: "録画解説調の演出（禁止）", fix: "「この1枚から強いメッセージ性を感じます」等、その場で引いている言い方に（「お、」「あ、」の出だしは使わない）" },
   { pattern: /箱から飛び出/, level: "fail", reason: "シャッフルと矛盾する演出（禁止）", fix: "束から現れる言い方に" },
   { pattern: /心に入れた/, level: "fail", reason: "造語的で意味の取れない表現（禁止）", fix: "「大切に思った」等の普通の言葉に" },
   { pattern: /問いかけさせてください/, level: "warn", reason: "書き言葉（話し言葉に）", fix: "「ひとつ聞いてもいいですか」" },
@@ -51,7 +52,9 @@ export const QC_BLACKLIST: BlacklistRule[] = [
   { pattern: /受け取る側/, level: "fail", reason: "目的語のない「受け取る側」は一瞬で意味が取れない", fix: "何を受け取るのかを言う（奇跡を／臨時収入を／連絡を）" },
   { pattern: /守護天使様(は|が|から)[^。]{0,40}(やってほしい|言っています|言ってます|伝えています|おすすめ|(と|って)(伝え|言っ|教え|おっしゃ|告げ|示し)(て|っ)?(くださ|います|てます|ている|てくれ|ていま))/, level: "fail", reason: "本編のアドバイスを守護天使様に帰属させている（無料で守護天使様のメッセージを渡したことになる）", fix: "アドバイスはアリサの言葉か「カードが示している」で言う。守護天使様を主語にするのは固定句と導入の正当化だけ" },
   { pattern: /指に残って|指先が選|指が選|手に吸い付|切り直そうとしたら|手が(ふっと)?止ま(った|り)(んです|ました)?。?[^。]{0,12}(出たのは|この1枚|このカード)/, level: "fail", reason: "鑑定士の手・指の動作を根拠にした引き演出（神秘性が弱い。カード側を主語にする）", fix: "「この1枚、自分から出てきました」「一番上で待っていました」のようにカード・流れを主語に" },
-  { pattern: /(この|今日(は|の|引いた)?|引いた|全部で)[2-9２-９二三四五六七]枚(?!目)/, label: "今日この5枚が／今日引いた5枚／全部で5枚", level: "fail", reason: "枚数の明言（「今日この5枚が」「今日引いた5枚」等）は禁止", fix: "「今日のカードが」「引いたカード全部が」のように枚数を言わない" },
+  { pattern: /(この|今日(は|の|引いた)?|引いた|全部で)[2-9２-９二三四五六七]枚(?!目)/, label: "今日この5枚が／今日の7枚が／今日引いた5枚／全部で5枚", level: "fail", reason: "枚数の明言（「今日この5枚が」「今日の7枚が」「今日引いた5枚」等）は禁止", fix: "「今日のカードが」「引いたカード全部が」のように枚数を言わない" },
+  { pattern: /(?<![0-9０-９])[2-9２-９二三四五六七]枚(全部|すべて|全て|とも|を通して|の流れ|に共通)/, label: "7枚全部／7枚とも／7枚を通して", level: "fail", reason: "枚数の明言（「7枚全部が」「7枚を通して」等）は禁止", fix: "「カード全部が」「今日の流れを通して」のように枚数を言わない" },
+  { pattern: /(?<=^|[。！？!?\n]\s*)(お|あ)[、…]/m, label: "お、／あ、（登場演出の出だし）", level: "fail", reason: "登場演出の感嘆詞「お、」「あ、」の出だしは禁止（1回でも不合格。口コミの「」内は対象外）", fix: "感嘆詞を取り、光・メッセージ性・場の空気・エネルギー・視界が開ける感覚・温かな気配のどれかで登場させる" },
   { pattern: /そわそわ/, level: "track", reason: "導入の熱量表現「そわそわ」の使い回し", fix: "熱量の一文は毎回別の言い方にする" },
   { pattern: /答えの半分|残りの半分を.{0,6}カードで/, level: "fail", reason: "抽象フック（答えの半分）: 何が得られるか伝わらない冒頭は禁止", fix: "冒頭は視聴者が得るものを具体的に言う（実る時期に入った・奇跡が舞い込む等）" },
   { pattern: /ふっと/, level: "fail", reason: "「ふっと」は普段の会話で使わない（連絡・通知は擬音と物で映像にする）", fix: "連絡なら「ピコンとスマホに連絡が届く」、息なら「深く息をつく」のように、連想しやすい言い方に" },
@@ -378,8 +381,8 @@ export function scanDrawSpecCompliance(script: string, drawSpec?: string): Quali
   if (/【魂の正当化（今回の指定）】[\s\S]{0,40}今回は使わない/.test(drawSpec) && /受け取る準備ができた|魂が告げ/.test(script)) {
     items.push({ name: "抽選指定違反: 魂の正当化", status: "fail", comment: "今回は「魂の正当化を使わない」指定なのに使っています", suggestion: "採用した選民フックの切り口で正当化に書き換える" });
   }
-  if (/【冒頭の選民宣言の型（今回の指定・必達）】/.test(drawSpec) && !/【選ばれた型】/.test(drawSpec.split("【冒頭の選民宣言の型")[1]?.split("【選民・的中の追加演出")[0] || "") && /守護天使様に[、]?(はっきりと)?選ばれた一人/.test(script)) {
-    items.push({ name: "抽選指定違反: 冒頭の選民宣言", status: "fail", comment: "今回は「選ばれた型」以外の冒頭が指定されているのに、「守護天使様に選ばれた一人です」で始めています", suggestion: "指定された冒頭の型に書き換える" });
+  if (/【冒頭の選民宣言の型（今回の指定・必達）】/.test(drawSpec) && !/【(選ばれた型|王道・祝福選民型)】/.test(drawSpec.split("【冒頭の選民宣言の型")[1]?.split("【選民・的中の追加演出")[0] || "") && /守護天使様に[、]?(はっきりと)?選ばれた一人/.test(script)) {
+    items.push({ name: "抽選指定違反: 冒頭の型", status: "fail", comment: "今回は「王道・祝福選民型」以外の冒頭が指定されているのに、「守護天使様に選ばれた一人です」で始めています", suggestion: "指定された冒頭の型（断言・緊急撮影型／先出し逆説フック型／サイン直撃スタート型／静かな確信型）に書き換える" });
   }
   // 抽選カード（＝骨組みで確定したカード）と本文のカードの食い違い（枚数・カード名・向き）
   const planned = extractDrawnCards(drawSpec);
@@ -620,9 +623,7 @@ export function scanStyleHabits(script: string): QualityCheckItem[] {
   // 「〜側」の口癖（縛られる側・回す側・背負う側・眺める側…）
   const gawa = count(/[^両片右左裏表内外相手]側(に|へ|で|から|の|です|でいい|に立|に回)/g);
   if (gawa >= 6) items.push({ name: `「〜側」${gawa}回`, status: "warn", comment: "「◯◯する側／◯◯される側」の対比が口癖になっています。多いと説教調に聞こえます", suggestion: "対比は1本で2〜3回まで。残りは具体的な場面や動作で言い換える" });
-  // 同じ演出の出だし（「お、この1枚」「お、出ましたね」が2回以上）
-  const oh = count(/(^|[。」！？])お、/g);
-  if (oh >= 2) items.push({ name: `めくる演出の出だし「お、」${oh}回`, status: "warn", comment: "カードをめくる演出の出だしが同じです（同じ演出表現を1本で2回使うのは禁止）", suggestion: "2枚目以降は「あ…」「…ほら」「出ました」「これは…」など出だしを変える" });
+  // 「お、」「あ、」の出だしは QC_BLACKLIST で1回から fail（感嘆詞禁止）。ここでは数えない
   // 副詞の口癖（実は／本当は）。5回以上で注意（「ちゃんと」はオーナーの合格台本で10回使われている持ち味なので対象外）
   for (const [w, re] of [["実は", /実は/g], ["本当は", /本当は/g]] as [string, RegExp][]) {
     const n = count(re);
@@ -701,8 +702,8 @@ export function scanBodyEssentials(script: string): QualityCheckItem[] {
   const body = t.slice(0, lineAt);
   if (!/[0-9０-９]+日後|[0-9０-９]+のつく日|[0-9０-９]+週間(後|以内)|[0-9０-９]+か月(後|以内)|数日(後|で|のうち)/.test(body)) {
     items.push({ name: "全文: 本編に時期の予言が無い", status: "warn",
-      comment: "本編に「◯日後」「◯のつく日」のような時期の予言がありません。時期は満足度と既成事実化の柱です（3段階で進める型が有効）",
-      suggestion: "5枚目か最後のカードで「早い人は◯日後に小さな変化→◯日後に目に見える形→◯日で出揃う」と段階で出し、「日にちを数えて待たなくていい」を添える。出した場合、終盤の未知数に「時期」は使わない" });
+      comment: "本編に「◯日後」「◯週目」「◯の頃」のような時期の予言がありません。時期は満足度と既成事実化の柱です（抽選ブロックの【時期の予言の型】を本編の1箇所で使う）",
+      suggestion: "5枚目か最後のカードの1箇所で、割り当てられた型（季節の節目／サイン起点／2幕コントラスト／時間帯）で時期を出す。3段階テンプレは使わない。出した場合、終盤の未知数に「時期」は使わない" });
   }
   if (!/鑑定を受け|鑑定の後|鑑定(した|させていただいた|させてもらった)方|鑑定で視|視させて(もらった|いただいた)方|視た方/.test(body)) {
     items.push({ name: "全文: 本編に無料鑑定を受けた人の口コミが無い", status: "warn",
@@ -774,7 +775,7 @@ const norm = (s: string) => s.replace(/\s+/g, "");
 // 抽選バンク・ルール本文の「例文」をそのまま使っていないか。例文は型の説明であって、台本に貼る文ではない
 // - バンクの各項目を文に分け、18字以上の文を例文として採用。ルール本文からは「」内の18字以上を採用
 // 近似丸写しの対象外: チャンネルで固定している案内文・予告・登場演出
-const NEAR_EXEMPT = /無料の霊視鑑定|概要欄のLINE|一番大切なカード|守護天使様が(今)?、?このカード|最幸の未来|このカード(だけ|が)|この1枚(だけ|が)|お会いしましょう|最初にお伝えした通り|メッセージが降りてきた|◯/;
+const NEAR_EXEMPT = /無料の霊視鑑定|概要欄のLINE|一番大切なカード|守護天使様が(今)?、?このカード|最幸の未来|このカード(だけ|が)|この1枚(だけ|が)|お会いしましょう|最初にお伝えした通り|メッセージが降りてきた|ポチッと押して|とはいっても、具体的にどう動けばいいのか|◯/;
 export function scanVerbatimExamples(script: string, rules?: string, approvedScripts?: string[]): QualityCheckItem[] {
   const t = norm(script);
   const latest = norm((approvedScripts || [])[0] || "");
@@ -1089,12 +1090,17 @@ export function scanOccurrenceLimits(script: string): QualityCheckItem[] {
   if (contrasts.length >= 2) items.push({ name: `対比の比喩が${contrasts.length}回（上限1）`, status: "fail",
     comment: `「◯◯ほどの差」が複数回あります。対比は終盤の放置リスクで1回だけ。該当:\n${contrasts.map((s) => `「${s}」`).join("\n")}`,
     suggestion: "本編側の対比を削除し、終盤の1回だけ残す" });
-  // 時期の3段階は1回（まとめで繰り返さない）
   // 時期は本編で1回＋まとめで1回まで（3回以上は繰り返し）
-  const timelines = listOf(/早い人は/g);
+  const timelines = listOf(/早い人は|多くの人は[^。]{0,8}[0-9０-９]+(日|週)|慎重な人は/g);
   if (timelines.length >= 3) items.push({ name: `時期の予言が${timelines.length}回（上限2）`, status: "fail",
-    comment: `「早い人は◯日後」の時期が3回以上出ています。本編で1回、まとめで1回まで。該当:\n${timelines.map((s) => `「${s}」`).join("\n")}`,
+    comment: `「早い人は◯日後」型の時期が3回以上出ています。本編で1回、まとめで1回まで。該当:\n${timelines.map((s) => `「${s}」`).join("\n")}`,
     suggestion: "本編の1回とまとめの1回だけ残し、他は削除する" });
+  // 3段階テンプレ（早い人は→多くの人は→慎重な人は／◯日後→◯日後→◯日で）は使わない
+  const stage3 = /早い人は[^。]{0,40}。[^。]{0,60}(多くの人|普通の人|ほとんどの人)は[^。]{0,40}。[^。]{0,60}(慎重な人|遅い人|ゆっくりな人)は/.test(t)
+    || /[0-9０-９]+日後[^。]{0,30}。[^。]{0,40}[0-9０-９]+日後[^。]{0,30}。[^。]{0,40}[0-9０-９]+日(で|後|目)/.test(t);
+  if (stage3) items.push({ name: "時期の3段階テンプレ", status: "fail",
+    comment: "「早い人は◯日後→多くの人は◯日後→◯日で出揃う」の3段階進行が使われています。この型は廃止し、割り当てられた型（季節の節目／サイン起点／2幕コントラスト／時間帯）で言います",
+    suggestion: "段階は2幕まで。抽選ブロックの【時期の予言の型】に従って書き直す" });
   // 結果の確定は言わない（既成事実は「流れに入った」まで）
   const fixed = listOf(/確定した事実|もう確定(して|です|しました)|確定しています/g);
   if (fixed.length > 0) items.push({ name: "結果の確定（既成事実の範囲超え）", status: "fail",
@@ -1159,6 +1165,257 @@ export function scanPositions(script: string): QualityCheckItem[] {
   return items;
 }
 
+// ===== 第4段: 時期の分散・時系列、口コミの先食い、引き演出のワンパターン、表記・口調 =====
+
+// 「N枚目」の位置からカードごとの区間を切る（まとめ以降は除く）
+function cardSegments(t: string): { n: number; start: number; end: number }[] {
+  const marks: { n: number; pos: number }[] = [];
+  for (const m of t.matchAll(/(?:最後の)?([1-9１-９])枚目(?:です|にいき|、いき|を引|をめく|。|は|、|が)/g)) {
+    const n = Number(String(m[1]).replace(/[１-９]/g, (d) => String("１２３４５６７８９".indexOf(d) + 1)));
+    const prev = marks.find((x) => x.n === n);
+    if (!prev) marks.push({ n, pos: m.index ?? 0 });
+  }
+  marks.sort((a, b) => a.pos - b.pos);
+  // 番号なしの「最後のカードです／最後の1枚を」は、最大番号の次のカードとして扱う
+  const lastM = Array.from(t.matchAll(/最後の(?:カード|1枚|一枚)(?:です|を|にいき|、いき|をめく|。)/g)).pop();
+  if (lastM && marks.length > 0 && (lastM.index ?? 0) > marks[marks.length - 1].pos) {
+    marks.push({ n: Math.max(...marks.map((x) => x.n)) + 1, pos: lastM.index ?? 0 });
+  }
+  const summaryAt = (() => { const i = t.search(/(カード|今日)のまとめ|まとめ(です|ますね|させて)|今日のカードの流れ|おさらい/); return i < 0 ? t.length : i; })();
+  const segs: { n: number; start: number; end: number }[] = [];
+  for (let i = 0; i < marks.length; i++) {
+    const start = marks[i].pos;
+    const end = Math.min(i + 1 < marks.length ? marks[i + 1].pos : t.length, Math.max(start, summaryAt));
+    if (end > start) segs.push({ n: marks[i].n, start, end });
+  }
+  return segs;
+}
+const TIMING_RE = /[0-9０-９]+日後|[0-9０-９]+のつく日|[0-9０-９]+週間(後|以内)|[0-9０-９]+週目|[0-9０-９]+か月(後|以内)|数日(後|のうち)|[0-9０-９]+月(に入|の頃|まで|には|中に)|(の頃|までに)(、|は)?(最初|本番|はっきり|動き|連絡|知らせ)/g;
+
+// 時期の予言が複数のカードに分散していないか（本編の1箇所に集約）
+export function scanTimingSpread(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  if (!looksLikeFullScript(t)) return [];
+  const segs = cardSegments(t);
+  if (segs.length < 3) return [];
+  const hitCards: { n: number; sample: string }[] = [];
+  for (const sg of segs) {
+    const seg = t.slice(sg.start, sg.end);
+    const m = seg.match(TIMING_RE);
+    if (m) hitCards.push({ n: sg.n, sample: sentenceOf(t, sg.start + (seg.indexOf(m[0]) >= 0 ? seg.indexOf(m[0]) : 0)) });
+  }
+  if (hitCards.length < 2) return [];
+  return [{
+    name: `時期の予言が${hitCards.length}枚に分散（${hitCards.map((h) => `${h.n}枚目`).join("・")}）`,
+    status: "fail",
+    comment: `時期の予言は本編の1箇所（5枚目か最後のカード）に集約する決まりです。複数のカードで小出しにすると予言が軽くなり、起点も揺れます。該当:\n${hitCards.map((h) => `「${h.sample}」`).join("\n")}`,
+    suggestion: "時期を言うカードを1枚に決め、他のカードの時期の言及は削除する（まとめでの再掲は1文だけ可）",
+  }];
+}
+
+// 投稿日（制作+約1週間）から見て、行事・月が直近すぎる／過ぎている／順番が入れ違っていないか
+export function scanTimingChronology(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  const items: QualityCheckItem[] = [];
+  const today = jstNow();
+  const post = postingDate(today);
+  // 行事: 未来の予言として言っている文だけを見る（「去年のクリスマス」「あの時のお正月」のような回想は対象外）
+  const evs = findEventsInText(t).filter((e) => {
+    const around = t.slice(Math.max(0, e.index - 12), e.index + e.name.length + 24);
+    if (/去年|昨年|前の|あの時|あの日|以前|昔|思い出/.test(around)) return false;
+    return /までに|の頃|頃に|を迎え|に入|には|から|あたり/.test(around);
+  });
+  const seenNames = new Set<string>();
+  const future: { name: string; index: number; days: number }[] = [];
+  for (const e of evs) {
+    if (seenNames.has(e.name)) continue;
+    seenNames.add(e.name);
+    const days = daysBetween(post, nextOccurrence(e, post));
+    future.push({ name: e.name, index: e.index, days });
+    if (days < 10) {
+      items.push({ name: `時期が直近すぎる（${e.name}）`, status: "fail",
+        comment: `投稿日は制作から約1週間後（${formatJa(post)}ごろ）の前提です。「${e.name}」は投稿日から${days}日以内で、視聴者が見た時点では過ぎているか直前です。該当: 「${sentenceOf(t, e.index)}」`,
+        suggestion: "投稿日から10日以上先の節目に置き換える（抽選ブロックの【時期訴求の基準日】の『使ってよい節目』から選ぶ）か、日数・週で言う" });
+    }
+  }
+  // 入れ違い: 先に言った行事より近い行事を後から言っている（近い方→遠い方の順が正）
+  for (let i = 1; i < future.length; i++) {
+    if (future[i].days < future[i - 1].days - 3) {
+      items.push({ name: `行事の時系列が入れ違い（${future[i - 1].name}→${future[i].name}）`, status: "fail",
+        comment: `「${future[i - 1].name}」（投稿日から約${future[i - 1].days}日後）の後に、それより近い「${future[i].name}」（約${future[i].days}日後）を言っています。時期の進行は近い方→遠い方の順でないと予言の筋が壊れます`,
+        suggestion: "行事を時系列順に並べ直す。節目は2つまでにして、間の進み方を1文で言う" });
+      break;
+    }
+  }
+  // 月: 制作月の下旬に「今月（＝制作月）」を未来として言うと、投稿時には過ぎている
+  if (today.getUTCDate() >= 20) {
+    const m = today.getUTCMonth() + 1;
+    const re = new RegExp(`(?<![0-9０-９])${m}月(に入|の頃|まで|には|中に|の間)`);
+    const hit = t.match(re);
+    if (hit) items.push({ name: `投稿時には過ぎている月（${m}月）`, status: "fail",
+      comment: `制作日は${formatJa(today)}で、投稿は${formatJa(post)}ごろ。「${hit[0]}」は投稿時にはほぼ過ぎています。該当: 「${sentenceOf(t, hit.index ?? 0)}」`,
+      suggestion: "投稿日から10日以上先の月・節目に置き換える" });
+  }
+  return items;
+}
+
+// 3枚目の後の口コミで、4枚目のワーク（解決策）の中身を先食いしていないか
+const ADVICE_KEYS: [string, RegExp][] = [
+  ["紙に書く", /紙に書|書き出し|ノートに書|メモに書/], ["声に出す・唱える", /声に出し|唱え/], ["財布", /財布/], ["白湯", /白湯/], ["お香・浄化", /お香|浄化/],
+  ["神社・参拝", /神社|参拝|お寺/], ["相談する", /相談し|話してみ/], ["寝る前の習慣", /寝る前に|眠る前に/], ["コメントを読み返す", /コメント欄を遡|読み返し/], ["送り出しの言霊", /返ってきてね|巡らせ/],
+];
+export function scanProofSpoiler(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  if (!looksLikeFullScript(t)) return [];
+  const segs = cardSegments(t);
+  const seg3 = segs.find((s) => s.n === 3);
+  const seg4 = segs.find((s) => s.n === 4);
+  if (!seg3 || !seg4 || seg4.start <= seg3.start) return [];
+  const text3 = t.slice(seg3.start, seg3.end);
+  const text4 = t.slice(seg4.start, seg4.end);
+  // 3枚目区間の口コミ文（「」の引用か、報告・教えてくださった の文）
+  const proofSentences = text3.split(/(?<=。)/).filter((s) => /「[^」]{12,}」|教えてくださ|報告|連絡をくださ|言ってくださ/.test(s));
+  if (proofSentences.length === 0) return [];
+  const used4 = ADVICE_KEYS.filter(([, re]) => re.test(text4));
+  if (used4.length === 0) return [];
+  for (const sent of proofSentences) {
+    const hit = used4.find(([, re]) => re.test(sent));
+    if (hit) {
+      return [{ name: `3枚目の口コミが解決策を先食い（${hit[0]}）`, status: "fail",
+        comment: `3枚目の後の口コミで、4枚目で渡すワーク「${hit[0]}」を先に言っています。4枚目の価値が二度目に聞こえます。該当: 「${sent.slice(0, 90)}」`,
+        suggestion: "口コミの「何をしたか」は「鑑定で言われた通りに動いた」程度に留め、具体の行動は4枚目で初めて出す" }];
+    }
+  }
+  return [];
+}
+
+// 序盤の口コミと終盤の報告で、結果の種類（オチ）が被っていないか
+const OUTCOME_KEYS: [string, RegExp][] = [
+  ["連絡が来た", /連絡が(来|届|入)|LINEが(来|届)|メッセージが(来|届)|電話が(来|鳴)|通知が(来|鳴|届)/], ["関係が進んだ", /付き合|結婚|プロポーズ|復縁|告白|デート|会う約束|一緒に住/],
+  ["お金が入った", /万円|入金|振り込|当選|当た(った|り)|臨時収入|報酬|売上|契約/], ["評価・指名", /抜擢|指名|昇進|昇給|評価され|お願いしたいと/], ["体感の変化", /眠(れ|り)|心が軽|明るくなったね|体が軽/],
+];
+export function scanProofOutcomeDup(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  if (!looksLikeFullScript(t)) return [];
+  const lineAt = lastLineMention(t);
+  const segs = cardSegments(t);
+  const seg3 = segs.find((s) => s.n === 3);
+  if (!seg3 || lineAt < 0) return [];
+  const early = t.slice(seg3.start, segs.find((s) => s.n === 4)?.start ?? Math.min(t.length, seg3.end + 600));
+  const tail = t.slice(Math.max(0, lineAt - 300));
+  const proofOf = (x: string) => x.split(/(?<=。)/).filter((s) => /「[^」]{12,}」|教えてくださ|報告|連絡をくださ|言ってくださ/.test(s)).join("");
+  const a = proofOf(early); const b = proofOf(tail);
+  if (!a || !b) return [];
+  const ka = OUTCOME_KEYS.filter(([, re]) => re.test(a)).map(([k]) => k);
+  const kb = OUTCOME_KEYS.filter(([, re]) => re.test(b)).map(([k]) => k);
+  if (ka.length === 0 || kb.length === 0) return [];
+  const onlyA = ka.filter((k) => !kb.includes(k)); const onlyB = kb.filter((k) => !ka.includes(k));
+  if (onlyA.length === 0 && onlyB.length === 0) {
+    return [{ name: `口コミのオチが被っている（${ka.join("・")}）`, status: "warn",
+      comment: "3枚目の後の口コミと終盤の報告が、同じ種類の結果になっています。終盤の報告は序盤と別の結果（規模か角度を一段上げる）にする決まりです",
+      suggestion: "終盤の報告を別の結果の種類にする（序盤が「連絡が来た」なら終盤は「関係が進んだ」「周りの反応が変わった」等）" }];
+  }
+  return [];
+}
+
+// 引き演出のワンパターン: 登場の動詞の連続・同じ系統の繰り返し
+export function scanRevealMonotony(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  const segs = cardSegments(t);
+  if (segs.length < 3) return [];
+  const VERBS: [string, RegExp][] = [
+    ["出てきました", /出てき(ました|たんです|た)/], ["出ました", /(?<!てき)出ました|出たんです/], ["現れました", /現れ(ました|たんです)/], ["乗っていました", /乗ってい(ました|たんです|た)/],
+    ["待っていました", /待ってい(ました|たんです|た)/], ["飛び出してきました", /飛び出し/], ["滑り出てきました", /滑り出/], ["はみ出していました", /はみ出/],
+  ];
+  const items: QualityCheckItem[] = [];
+  const usage = new Map<string, number[]>();
+  for (const sg of segs) {
+    // 登場演出は「N枚目」宣言から開示（正位置／逆位置）の直後まで
+    const seg = t.slice(sg.start, Math.min(sg.end, sg.start + 260));
+    for (const [name, re] of VERBS) {
+      if (re.test(seg)) { const arr = usage.get(name) || []; arr.push(sg.n); usage.set(name, arr); }
+    }
+  }
+  const dup = Array.from(usage.entries()).filter(([, ns]) => ns.length >= 2);
+  if (dup.length > 0) {
+    items.push({ name: `引き演出の動詞が重複（${dup.map(([v, ns]) => `「${v}」${ns.map((n) => `${n}枚目`).join("・")}`).join("／")}）`, status: "fail",
+      comment: "カードの登場演出で同じ動詞を2枚以上で使っています（引き演出のワンパターン）。2枚目以降は光・メッセージ性・場の空気・エネルギー・視界が開ける感覚・温かな気配の6系統から重複なく使います",
+      suggestion: "重複した枚の登場演出を、別の系統（例: 「ここだけエネルギーが集まっているのが分かります」「この1枚、触れた指先がじんわり温かいんです」）に書き換える" });
+  }
+  return items;
+}
+
+// 「1人」「一人」の混在
+export function scanPersonCountMix(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  const arabic = (t.match(/[1１]人(?!前|称)/g) || []).length;
+  const kanji = (t.match(/一人(?!前|称|っ子)/g) || []).length;
+  if (arabic === 0 || kanji === 0) return [];
+  const ex = allSentences(script, /[1１]人(?!ひとり|前|称)/, 3);
+  return [{ name: `表記の混在: 「1人」${arabic}回・「一人」${kanji}回`, status: "fail",
+    comment: `「1人」と「一人」が同じ台本に混在しています。どちらかに統一します（数えて言うなら「1人」、「一人で」「一人ひとり」の慣用なら「一人」）。「1人」の該当:\n${ex.sentences.map((s) => `「${s}」`).join("\n")}`,
+    suggestion: "慣用の「一人で抱える」「一人ずつ」は「一人」、人数として数える箇所は「1人」に揃え、同じ用法の表記を揃える" }];
+}
+
+// 複数・場合分けの呼びかけ（「〜な方なら」「〜の方は」「〜な人なら」）。復縁両取りの指定分岐は対象外
+export function scanConditionalAddress(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  const ALLOW = /戻ってくる人|離れた人がいる|新しい出会いを待っている人|顔が浮かんだ|当たっていた|当てはまらない|該当しな|星座/;
+  const hits: string[] = [];
+  for (const m of t.matchAll(/[^。、「」]{2,18}(な方|の方|な人|の人|という方|という人)(なら|は、|には|であれば|だったら)/g)) {
+    const sent = sentenceOf(t, m.index ?? 0);
+    if (ALLOW.test(sent)) continue;
+    if (!hits.includes(sent)) hits.push(sent);
+    if (hits.length >= 5) break;
+  }
+  if (hits.length < 2) return [];
+  return [{ name: `場合分けの呼びかけが${hits.length}箇所（「〜な方なら」型）`, status: "warn",
+    comment: `視聴者を「〜な方なら」「〜の人は」と場合分けして呼びかけています。1人に向けた語りが薄まり、当てはまらない人が離脱します。該当:\n${hits.map((h) => `「${h}」`).join("\n")}`,
+    suggestion: "「あなた」に向けた1本の語りに戻す。分岐が必要なときは、全員に当てはまる前提（「ほとんどの方がどちらかに当てはまるはず」）で1回だけ" }];
+}
+
+// 難解熟語と事務口調
+const HARD_WORDS = /齟齬|顕在化|顕現|乖離|享受|寄与|逓減|漸進|鑑み|遂行|看過|瑕疵|甚大|言及|提示|遵守|適宜|所以|琴線|昇華|具現化|顕著|内包|包含|可視化|最適化|言語化|俎上|帰結|帰属|起因|多寡|是非を問わ|如実/g;
+const OFFICE_TONE = /において|に関して|に関しまして|につきまして|となります|とさせていただき|させていただきます|いたします(?!よ|ね)|ご確認|ご認識|に基づ|の観点|とされています|することが重要です|が求められます|を行(い|う|って)|を実施|することが可能です|することができます|必要があります|とのことです/g;
+export function scanHardWordsAndOfficeTone(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  const items: QualityCheckItem[] = [];
+  const hard = Array.from(t.matchAll(HARD_WORDS)).map((m) => m[0]);
+  if (hard.length >= 1) {
+    const ex = allSentences(script, HARD_WORDS, 4);
+    items.push({ name: `難解な熟語（${Array.from(new Set(hard)).slice(0, 6).join("・")}）`, status: hard.length >= 3 ? "fail" : "warn",
+      comment: `普段の会話で口にしない熟語が${hard.length}箇所あります。読み上げると説明文に聞こえます。${listSentences(ex)}`,
+      suggestion: "普段の言葉に置き換える（齟齬→ズレ、顕在化→表に出る、乖離→離れている、享受→受け取る、寄与→役に立つ）" });
+  }
+  const office = Array.from(t.matchAll(OFFICE_TONE)).map((m) => m[0]);
+  const sentences = t.split(/(?<=[。！？!?])/).filter((s) => s.trim()).length || 1;
+  const per100 = (office.length / sentences) * 100;
+  if (office.length >= 3 && per100 >= 2) {
+    const ex = allSentences(script, OFFICE_TONE, 5);
+    items.push({ name: `事務口調が${office.length}箇所（${Array.from(new Set(office)).slice(0, 5).join("・")}）`, status: per100 >= 5 ? "fail" : "warn",
+      comment: `「〜において」「〜となります」「〜させていただきます」のような事務・説明の口調が目立ちます。鑑定士が1人に話している言葉にします。${listSentences(ex)}`,
+      suggestion: "「〜において」→「〜で」、「〜となります」→「〜になります／〜です」、「〜させていただきます」→「〜します」、「〜を行う」→動詞そのもの（確認を行う→確かめる）に直す" });
+  }
+  return items;
+}
+
+// 終盤の長さ（目安1,000字。100〜300字程度の超過は許容し、1,400字を超えたら注意）
+export function scanClosingLength(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  if (!looksLikeFullScript(t)) return [];
+  const idx = allIndexes(t, /(最後の(1枚|カード)|[5-9５-９]枚目)(です|を|、|。|にいき|めくり|引き)/g);
+  const lastCard = idx.length > 0 ? idx[idx.length - 1] : -1;
+  if (lastCard < 0) return [];
+  const sumAt = t.slice(lastCard).search(/(カード|今日)のまとめ|まとめ(です|ますね|させて)|今日のカードの流れ|おさらい|さて[、。]/);
+  const start = sumAt >= 0 ? lastCard + sumAt : -1;
+  if (start < 0) return [];
+  const len = t.length - start;
+  if (len <= 1400) return [];
+  return [{ name: `終盤が${len.toLocaleString()}字（目安1,000字。1,300字までは許容）`, status: len > 1800 ? "fail" : "warn",
+    comment: "まとめから締めまでの終盤が目安を大きく超えています。100〜300字程度の超過は質を優先して許容しますが、これ以上は離脱の原因になります",
+    suggestion: "同じ主張の繰り返し・説明の重複を削る。未知数・口コミ・枠の切迫はそれぞれ1回ずつに" }];
+}
+
 // 不合格（fail）にする種類は6つだけ: 日本語が通らない／回りくどくて理解できない／言うべき内容の欠落／矛盾／構成ルールからの深刻な逸脱／カードの読み間違い。
 // 回数の上限・文体・前回台本との重複・位置の軽微なズレは「警告（warn）」に落とす（直せるなら直す、の扱い。提出は止めない）
 function soften(items: QualityCheckItem[], keepFail?: (it: QualityCheckItem) => boolean): QualityCheckItem[] {
@@ -1168,6 +1425,9 @@ function soften(items: QualityCheckItem[], keepFail?: (it: QualityCheckItem) => 
 export function runMechanicalChecks(script: string, approvedScripts?: string[], opts?: { revealed?: { count: number; cards: string[] }; drawSpec?: string; imagery?: { name: string; img?: string }[]; rules?: string }): QualityCheckItem[] {
   return [
     // --- 不合格になり得るもの（世界観・禁止表現・固定句・矛盾・欠落・構成の深刻な逸脱・カードの読み間違い） ---
+    ...scanTimingSpread(script),
+    ...scanTimingChronology(script),
+    ...scanProofSpoiler(script),
     ...scanWorldviewItems(script),
     ...scanPositions(script).map((it) => (it.name.startsWith("対比の比喩の場所違い") && it.status === "fail" ? { ...it, status: "warn" as const } : it)),
     ...scanOccurrenceLimits(script).map((it) => (it.name.startsWith("結果の確定") ? it : it.status === "fail" ? { ...it, status: "warn" as const, comment: `${it.comment || ""}（回数の指摘は警告扱い。直せるなら直す）` } : it)),
@@ -1210,5 +1470,11 @@ export function runMechanicalChecks(script: string, approvedScripts?: string[], 
     ...soften(findRepeatedSentences(script, approvedScripts || [])),
     ...soften(scanRepeatedEpisode(script)),
     ...soften(scanAuthorityStack(script)),
+    ...soften(scanProofOutcomeDup(script)),
+    ...soften(scanRevealMonotony(script)),
+    ...soften(scanPersonCountMix(script)),
+    ...soften(scanConditionalAddress(script)),
+    ...soften(scanHardWordsAndOfficeTone(script)),
+    ...soften(scanClosingLength(script)),
   ];
 }

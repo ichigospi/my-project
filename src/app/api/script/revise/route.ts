@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { postingDateText } from "@/lib/timing";
 import { worldviewPromptBlock, normalizeFixedPhrases } from "@/lib/worldview";
 import { normalizeAiModel, parseAiSpec, geminiPreamble } from "@/lib/ai-model";
 import { countCardReveals } from "@/lib/tarot-draw";
@@ -97,6 +98,16 @@ function applyOneEdit(script: string, find: string, replace: string): string | n
 }
 
 
+// 修正時にも守る喋り品質（生成プロンプトの文章作法8〜12と同じ内容の短縮版）
+const SPEECH_QUALITY_BLOCK = `【直した文の喋り品質（必達）】
+- 話題が変わるところには話し言葉の接続語を置く（「ところで」「ところがね」「さて、じゃあ」「ただ、」「実際、たとえば」「あとは、」「とはいっても」「ただ、ちょっと待ってください」）。同じ接続語を続けない
+- 「〜と〜と」の助詞重複・修飾の重なった長文は2〜3文に解体する。語順は人が喋る順（「もう、あなた一人で〜」→「あなたは、もう一人で〜」）
+- 本筋と無関係な絵柄のディテール（背景の雲・蝶の模様・天蓋 等）と、唐突な思想説明の段落は削る
+- 語尾の「よ」「ね」「からね」は引き算し、同じ語尾を2文続けない。「けれど」→「けど」。リスク・推測・他人の結果は「〜かもしれません」「〜可能性があるんですよ」「〜なったそうです」で柔らかく着地させる
+- 「1人」と「一人」を混ぜない。「〜な方なら」のような場合分けの呼びかけ、難解な熟語、事務口調（〜において・〜となります）を使わない。助詞で終わる文（倒置・言いさし）を作らない
+- カードの登場演出に「お、」「あ、」の出だしを使わない。同じ動詞（出てきました・出ました）を2枚で使わない
+- 元ネタ固有の具体例は別のシーンに差し替える。まとめは1枚ごとに改行し「1枚目の◯◯では〜ということ。」の形で揃える`;
+
 // 日本時間の今日の日付（時期訴求の基準日として全プロンプトに注入する）
 function jstToday(): string {
   return new Date().toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric" });
@@ -130,11 +141,12 @@ export async function POST(request: NextRequest) {
 - 直した段落の文は、耳で聞いて一度で分かる長さに切る。修飾語を何重にも重ねない。難しい熟語・造語を使わず、日常の言葉で（「好転のための通過点」→「流れが変わる通過点」）
 - 直した段落の中で論理を飛ばさない（カードの意味→視聴者の状況→結論、と一段ずつ）。前のカードに触れるときは枚数の番号を台本の実際の並びに合わせる
 - 型どおりの解説口調（「◯◯が表すのは〜です」「つまり〜」の同じリズム）を避け、「これね、〜ってことなんです」のような話し言葉のクッションや、占い師の素直なリアクション（「わ、強いですね」等）を自然に混ぜる。語尾は「〜じゃないですか」「〜なんですよ」「〜かなって思うんですよね」を織り交ぜて単調にしない
+${SPEECH_QUALITY_BLOCK}
 ${worldviewPromptBlock()}
 ${referenceText}
 ${blacklistPromptBlock(customBans)}
 
-【現在日時】今日は${jstToday()}（日本時間）。
+【現在日時】今日は${jstToday()}（日本時間）。投稿は約1週間後（${postingDateText()}ごろ）。時期の訴求は投稿日起点で、直近すぎる日程・過ぎた行事を書かない。
 
 【修正指示】
 ${revisionNote}
@@ -194,8 +206,9 @@ ${worldviewPromptBlock()}
 - 修正が不要、または該当箇所が見つからない指摘は edits に含めない（無理に何かを変えない）
 - edits は必要最小限の件数に絞る。1つのeditの範囲も必要な分だけに留め、広げすぎない
 - 元ネタ基準値が与えられている場合、replace の該当要素は元ネタ以上にターゲットへ刺さる具体性にする（ただし対象の範囲内だけ）
+${SPEECH_QUALITY_BLOCK}
 ${referenceText}
-【現在日時】今日は${jstToday()}（日本時間）。時期の訴求を書く場合は今日を基点にし、過ぎた月を未来の予言として書かないこと。
+【現在日時】今日は${jstToday()}（日本時間）。投稿は約1週間後（${postingDateText()}ごろ）。時期の訴求を書く場合は投稿日を基点にし、過ぎた月・直近すぎる行事を未来の予言として書かないこと。
 
 ${blacklistPromptBlock(customBans)}
 ※ replace の文にも上記の禁止表現・漢数字を入れない（直した結果がまた不合格になる）
