@@ -18,13 +18,18 @@ const RANKS = ["エース", "2", "3", "4", "5", "6", "7", "8", "9", "10", "ペ�
 const MINOR_ARCANA = SUITS.flatMap((s) => RANKS.map((r) => `${s}の${r}`));
 
 // 3枚目（常識破壊＋仮想敵批判の役割）用のネガティブ寄りカード（大小両方から）
-const NEGATIVE_LEANING = [
+// 抽選から外すカード（YouTubeの「ヌードや性的なコンテンツ」自動判定対策: 悪魔は裸体の男女が描かれていて、
+// ズーム表示＋字幕の「鎖で繋がれた男女」で事前警告を受けた実績がある。意味・絵柄の登録は残すが、新規の抽選・差し替え候補には出さない）
+export const EXCLUDED_CARDS = ["悪魔"];
+export function isExcludedCard(name: string): boolean { return EXCLUDED_CARDS.includes(name); }
+const NEGATIVE_LEANING_ALL = [
   "塔", "死神", "悪魔", "月", "吊るされた男", "隠者",
   "ソードの2", "ソードの3", "ソードの5", "ソードの7", "ソードの8", "ソードの9", "ソードの10",
   "カップの4", "カップの5", "カップの7", "カップの8",
   "ワンドの5", "ワンドの9", "ワンドの10",
   "ペンタクルの4", "ペンタクルの5",
 ];
+const NEGATIVE_LEANING = NEGATIVE_LEANING_ALL.filter((c) => !isExcludedCard(c));
 
 // --- 78枚の正解辞書（ウェイト版準拠） ---
 // up: 正位置の正統キーワード / rev: 逆位置の正統キーワード / img: 絵柄の描写（ウェイト版）
@@ -814,6 +819,8 @@ function cardLine(no: number, name: string, orientation: "正位置" | "逆位�
 
 // 品質チェック（機械判定）用: 本文で実際に開示されたカード枚数を数える
 export const CARD_NAMES: string[] = Object.keys(CARD_INFO);
+// 新規に引いてよいカード（除外カードを除く）
+export const DRAWABLE_CARD_NAMES: string[] = CARD_NAMES.filter((n) => !isExcludedCard(n));
 export function getCardImagery(name: string): string | undefined { return CARD_INFO[name]?.img; }
 export function getCardMeaning(name: string, orientation: "正位置" | "逆位置"): string | undefined {
   const info = CARD_INFO[name];
@@ -917,8 +924,8 @@ export function buildTarotDrawBlock(opts?: { genre?: string; topic?: string; car
   const isMoney = genre === "money" || /金運|お金|収入|臨時|豊か|財/.test(topic);
   // 3枚目はネガティブ寄りから抽選（常識破壊の役割を成立させるため）
   const negCard = rand(NEGATIVE_LEANING);
-  const majors = MAJOR_ARCANA.filter((c) => c !== negCard);
-  const minors = MINOR_ARCANA.filter((c) => c !== negCard);
+  const majors = MAJOR_ARCANA.filter((c) => c !== negCard && !isExcludedCard(c));
+  const minors = MINOR_ARCANA.filter((c) => c !== negCard && !isExcludedCard(c));
 
   // 残り: スロットごとに大/小アルカナを50%ずつで選び、偏りなく混ざるようにする（重複なし）
   const others: string[] = [];
@@ -1051,7 +1058,7 @@ ${slots.join("\n")}
 - 小アルカナも大アルカナと同格に扱い、そのカードの正統な意味で丁寧に読む（「小アルカナだから軽い」等の扱いはしない）。カード名は日本語のまま言う（例:「カップの2」「ソードのクイーン」）
 - 【比喩のあとは「つまり」で要約（必達）】各カードで絵柄・比喩を語ったら、必ず「つまり、こういうことです」と比喩を使わない具体的な一文でまとめる（カード名・絵柄の語を入れず、あの人・連絡・自分磨き 等の現実の言葉だけで）
 - 逆位置は逆位置として正確に読む（正位置の意味で誤魔化さない）。逆位置の説明をその場で作らず、上記「正統な意味」の逆位置欄から筋に合うものを選び、「何が免れたのか／何が長引いていたのか」を視聴者の状況に当てはめる。記載の逆位置の意味の中から「停滞からの解放」「見直しの好機」等、前向きに繋がる側面を選んでよい
-- 「塔」「死神」「悪魔」「ソードの10」等の一見怖いカードが出ても差し替えない。記載の正統な意味（破壊と再生・終わりと始まり・執着からの解放 等）を踏まえ、最終的に視聴者の希望へ繋がるリーディングにする
+- 「塔」「死神」「ソードの10」等の一見怖いカードが出ても差し替えない。記載の正統な意味（破壊と再生・終わりと始まり・執着からの解放 等）を踏まえ、最終的に視聴者の希望へ繋がるリーディングにする
 
 【カードの登場演出（マンネリ防止・必達）】
 - 各カードをめくる瞬間の言い回しは全カードで変えること。同じ台本内で同じ演出表現を2回使うのは禁止

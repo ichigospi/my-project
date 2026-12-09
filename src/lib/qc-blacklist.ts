@@ -583,6 +583,15 @@ export function scanBreakStockPhrases(script: string): QualityCheckItem[] {
 }
 
 // 無料鑑定の案内は「テレビ・パソコンはQRコード／スマホは概要欄」の2通りを必ず言う
+// 使わない方針のカード（悪魔: 裸体の絵柄でYouTubeの性的コンテンツ判定を受けた）が本文に出ていないか
+export function scanExcludedCards(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  if (!/悪魔の(正位置|逆位置|カード)|(出たのは|出てきたのは|は)、?悪魔(です|ですね|でした)/.test(t)) return [];
+  return [{ name: "使わないカード: 悪魔", status: "fail",
+    comment: "悪魔のカードは使わない方針です（裸体の男女が描かれていて、ズーム表示と字幕の『鎖で繋がれた男女』でYouTubeの性的コンテンツの事前警告を受けました）",
+    suggestion: "カード設計表で別のカードに差し替えて作り直す（同じ役割なら塔・ソードの8・ペンタクルの4・カップの5 等）。映像でも悪魔の絵柄は映さない" }];
+}
+
 export function scanDeviceCta(script: string): QualityCheckItem[] {
   const t = script.replace(/\s+/g, "");
   if (!/概要欄|LINE/.test(t)) return [];
@@ -1206,6 +1215,7 @@ export function runMechanicalChecks(script: string, approvedScripts?: string[], 
     ...soften(scanStyleHabits(script)),
     ...scanBreakStockPhrases(script),
     ...scanDeviceCta(script),
+    ...scanExcludedCards(script),
     ...soften(scanConsecutive(script, approvedScripts || [])),
     ...soften(findRepeatedSentences(script, approvedScripts || [])),
     ...soften(scanRepeatedEpisode(script)),
