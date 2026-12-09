@@ -584,6 +584,16 @@ export function scanBreakStockPhrases(script: string): QualityCheckItem[] {
 
 // 無料鑑定の案内は「テレビ・パソコンはQRコード／スマホは概要欄」の2通りを必ず言う
 // 使わない方針のカード（悪魔: 裸体の絵柄でYouTubeの性的コンテンツ判定を受けた）が本文に出ていないか
+// 字幕に出ると性的判定の材料になる語（裸・縛られ・鎖で繋がれ・目隠し）。絵柄の説明は別の言い方にする
+export function scanNudityWords(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  const hits = ["裸", "縛られ", "縛り", "鎖で繋が", "鎖に繋が", "目隠し", "全裸", "裸体"].filter((w) => t.includes(w));
+  if (hits.length === 0) return [];
+  return [{ name: `性的判定の材料になる語: ${hits.map((h) => `「${h}」`).join("")}`, status: "warn",
+    comment: "自動字幕にこの語が出ると、カードの絵柄のズームと合わせてYouTubeの性的コンテンツ判定を受けやすくなります",
+    suggestion: "絵柄の説明を言い換える（目隠し→目を閉じて／縛られた→囲まれた／鎖で繋がれた→輪に繋がれた／裸の→小さな）。映像でも該当部分をズームしない" }];
+}
+
 export function scanExcludedCards(script: string): QualityCheckItem[] {
   const t = script.replace(/\s+/g, "");
   if (!/悪魔の(正位置|逆位置|カード)|(出たのは|出てきたのは|は)、?悪魔(です|ですね|でした)/.test(t)) return [];
@@ -1216,6 +1226,7 @@ export function runMechanicalChecks(script: string, approvedScripts?: string[], 
     ...scanBreakStockPhrases(script),
     ...scanDeviceCta(script),
     ...scanExcludedCards(script),
+    ...scanNudityWords(script),
     ...soften(scanConsecutive(script, approvedScripts || [])),
     ...soften(findRepeatedSentences(script, approvedScripts || [])),
     ...soften(scanRepeatedEpisode(script)),
