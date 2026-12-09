@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { callAi } from "@/lib/ai-call";
 import { worldviewPromptBlock, replaceWorldview } from "@/lib/worldview";
 import { normalizeAiModel } from "@/lib/ai-model";
-import { buildTarotDrawBlock, extractDrawnCards, getCardImagery, getCardMeaning, CARD_NAMES, makeRotationPicker, bankKey, bankLabel, techniqueShort } from "@/lib/tarot-draw";
+import { buildTarotDrawBlock, extractDrawnCards, getCardImagery, getCardMeaning, CARD_NAMES, DRAWABLE_CARD_NAMES, isExcludedCard, makeRotationPicker, bankKey, bankLabel, techniqueShort } from "@/lib/tarot-draw";
 import { prisma } from "@/lib/prisma";
 import { formatEssenceForPrompt, type ScriptEssence } from "@/lib/script-analysis-store";
 import type { CardPlan, CardSlot, CardPlanBackbone, DrawnTechnique } from "@/lib/project-store";
@@ -105,7 +105,7 @@ export async function POST(request: NextRequest) {
 
     if (action === "redraw") {
       const used = Array.isArray(body.usedNames) ? (body.usedNames as string[]) : [];
-      const pool = CARD_NAMES.filter((n) => !used.includes(n));
+      const pool = DRAWABLE_CARD_NAMES.filter((n) => !used.includes(n));
       if (pool.length === 0) return NextResponse.json({ error: "引けるカードがありません" }, { status: 400 });
       const name = pool[Math.floor(Math.random() * pool.length)];
       const orientation: "正位置" | "逆位置" = Math.random() < 0.5 ? "逆位置" : "正位置";
@@ -116,6 +116,7 @@ export async function POST(request: NextRequest) {
       const name = String(body.name || "");
       const orientation: "正位置" | "逆位置" = body.orientation === "逆位置" ? "逆位置" : "正位置";
       if (!CARD_NAMES.includes(name)) return NextResponse.json({ error: "カード名が登録にありません" }, { status: 400 });
+      if (isExcludedCard(name)) return NextResponse.json({ error: `${name}は使わない方針です（YouTubeの性的コンテンツ判定対策: 裸体の絵柄）。別のカードにしてください` }, { status: 400 });
       return NextResponse.json({ card: { name, orientation }, meaning: getCardMeaning(name, orientation) || "", imagery: getCardImagery(name) || "" });
     }
 
@@ -148,6 +149,7 @@ export async function POST(request: NextRequest) {
 マーケターとして: 元ネタがハマった訴求の中身と構図を引き継ぎ、選民→共感→常識破壊→解決→理想の未来→無料鑑定、の欲求の流れで、視聴者が自分ごとにして最後まで見て動く設計にする。
 タロット台本の「カード設計表」に、引いたカードを元にした「伝えること」を入れてください。これは骨組み（具体ロジック）を作る前に「この動画で何を伝えるか」を確認・修正するためのものです。
 詳細な肉付け・セリフ例・尺配分は書かないこと。オープニングと終盤CTAの設計も書かない（ルールで固定）。
+「悪魔」のカードは使わない（YouTubeの性的コンテンツ判定対策。元ネタに悪魔があっても、同じ役割を別のカード＝塔・ソードの8・ペンタクルの4・カップの5 等で組む）。
 
 ${worldviewPromptBlock()}
 
