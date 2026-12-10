@@ -1092,7 +1092,8 @@ export function scanOccurrenceLimits(script: string): QualityCheckItem[] {
     comment: `「視え切らない」型の未知数が複数回あります。本編で言うと、カードの説得力を自分で下げます。終盤の案内の前に1回だけ。該当（1つ残して消す）:\n${unknowns.map((s) => `「${s}」`).join("\n")}`,
     suggestion: "本編の未知数は削除し、終盤（まとめ→思い→必要性）の1回に集約する" });
   // 口コミ・体験談は2回まで（3枚目の後と終盤）
-  const proofs = listOf(/(報告が届|ご報告|報告をくださ|教えてくださ|と連絡をくださ|講座生|鑑定を受け(られた|た)方|視させて(もらった|いただいた)方)/g, 6);
+  const proofs = listOf(/(報告が届|ご報告|報告をくださ|教えてくださ|と連絡をくださ|講座生|鑑定を受け(られた|た)方|視させて(もらった|いただいた)方)/g, 8)
+    .filter((s) => !/ご案内|特別な鑑定|本鑑定|覚悟/.test(s)).slice(0, 6); // 本鑑定の匂わせ（「鑑定を受けられた方の中でも〜ご案内」）は体験談ではない
   if (proofs.length >= 3) items.push({ name: `口コミ・体験談が${proofs.length}件（目安2）`, status: proofs.length >= 4 ? "fail" : "warn",
     comment: `体験談が多すぎます。1本で2回まで（3枚目の後と終盤に1つずつ）。該当:\n${proofs.map((s) => `「${s}」`).join("\n")}`,
     suggestion: "もっとも具体的で意味の通る2つを残し、他は削除する" });
@@ -1198,7 +1199,7 @@ function cardSegments(t: string): { n: number; start: number; end: number }[] {
   if (lastM && marks.length > 0 && (lastM.index ?? 0) > marks[marks.length - 1].pos) {
     marks.push({ n: Math.max(...marks.map((x) => x.n)) + 1, pos: lastM.index ?? 0 });
   }
-  const summaryAt = (() => { const i = t.search(/(カード|今日)のまとめ|まとめ(です|ますね|させて)|今日のカードの流れ|おさらい/); return i < 0 ? t.length : i; })();
+  const summaryAt = (() => { const i = t.search(/(カード|今日)のまとめ|まとめ(です|ますね|させて)|今日のカードの流れ|カードの流れを|振り返(り|っ)て|おさらい/); return i < 0 ? t.length : i; })();
   const segs: { n: number; start: number; end: number }[] = [];
   for (let i = 0; i < marks.length; i++) {
     const start = marks[i].pos;
@@ -1434,7 +1435,7 @@ export function scanHardWordsAndOfficeTone(script: string): QualityCheckItem[] {
   return items;
 }
 
-// 終盤の長さ（目安1,000字。100〜300字程度の超過は許容し、1,400字を超えたら注意）
+// 終盤の長さ（お守りアートの案内込みで目安1,300字。1,800字までは許容し、1,700字を超えたら注意、2,200字超で不合格）
 export function scanClosingLength(script: string): QualityCheckItem[] {
   const t = script.replace(/\s+/g, "");
   if (!looksLikeFullScript(t)) return [];
@@ -1445,10 +1446,82 @@ export function scanClosingLength(script: string): QualityCheckItem[] {
   const start = sumAt >= 0 ? lastCard + sumAt : -1;
   if (start < 0) return [];
   const len = t.length - start;
-  if (len <= 1400) return [];
-  return [{ name: `終盤が${len.toLocaleString()}字（目安1,000字。1,300字までは許容）`, status: len > 1800 ? "fail" : "warn",
-    comment: "まとめから締めまでの終盤が目安を大きく超えています。100〜300字程度の超過は質を優先して許容しますが、これ以上は離脱の原因になります",
-    suggestion: "同じ主張の繰り返し・説明の重複を削る。未知数・口コミ・枠の切迫はそれぞれ1回ずつに" }];
+  if (len <= 1700) return [];
+  return [{ name: `終盤が${len.toLocaleString()}字（目安1,300字。1,800字までは許容）`, status: len > 2200 ? "fail" : "warn",
+    comment: "まとめから締めまでの終盤（お守りアートの案内・無料鑑定・口コミ・枠の切迫を含む）が目安を大きく超えています。質を優先して多少の超過は許容しますが、これ以上は離脱の原因になります",
+    suggestion: "同じ主張の繰り返し・説明の重複を削る。未知数・口コミ・枠の切迫はそれぞれ1回ずつに。アートと鑑定の案内はそれぞれ1段落に" }];
+}
+
+// 終盤の特典「守護天使様のお守りアート」: 有無（必須）、使い方（スマホに保存して眺める）、2つの働き（良い流れを保つ／外の悪い影響・不安から守る）
+export function scanOmamoriArt(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  if (!looksLikeFullScript(t)) return [];
+  const idx = allIndexes(t, /(最後の(1枚|カード)|[5-9５-９]枚目)(です|を|、|。|にいき|めくり|引き)/g);
+  const lastCard = idx.length > 0 ? idx[idx.length - 1] : -1;
+  const tail = t.slice(lastCard >= 0 ? lastCard : Math.floor(t.length * 0.7));
+  if (!/(無料の?霊視鑑定|無料鑑定|概要欄|LINE)/.test(tail)) return []; // 終盤の案内が無い台本は別の項目で扱う
+  const art = /お守りアート|守護天使様のお守り(画像|アート|絵)/;
+  if (!art.test(tail)) {
+    return [{ name: "終盤の特典「守護天使様のお守りアート」が無い", status: "fail",
+      comment: "終盤の重CTAは「守護天使様のお守りアート（特典）→無料の霊視鑑定」の一本線で案内する決まりです。アートの案内が見当たりません",
+      suggestion: "占い師の思いの後に、不安に飲み込まれないためのお守りとして「守護天使様のお守りアート」を案内し（スマホに保存して不安なときに眺める習慣／良い流れを保つ・外の悪い影響や不安から守る、の2つの働き）、受け取った方への追加案内として無料の霊視鑑定へ繋ぐ" }];
+  }
+  const items: QualityCheckItem[] = [];
+  const m = tail.search(art);
+  const seg = tail.slice(Math.max(0, m - 200), m + 420);
+  const usage = /(スマホ|携帯|画面)に(保存|入れ)|(保存|待ち受け)/.test(seg) && /(眺め|見返|見る習慣|見るだけ|目にする)/.test(seg);
+  if (!usage) items.push({ name: "お守りアートの使い方が無い（スマホに保存して眺める）", status: "warn",
+    comment: "お守りアートは「スマホに保存して、不安になったときに眺める習慣をつける」というシンプルな使い方を必ず添えます（言い回しは自由）",
+    suggestion: "「スマホに保存して、不安になった時に眺める習慣をつけるだけで大丈夫」の趣旨を1文入れる" });
+  const keep = /(流れ|エネルギー|波動|状態|気持ち)を?[^。]{0,10}(維持|保っ|保ち|保て|守|キープ|固定|つなぎ|続け)/.test(seg);
+  const guard = /(ノイズ|悪い影響|悪い気|不安|雑音|邪気|横槍|妨害)(から|に)(あなた|心)?を?(守|飲み込まれ|負けな|流されな)/.test(seg) || /守ってくれ/.test(seg);
+  if (!keep || !guard) items.push({ name: `お守りアートの働きが片方だけ（${keep ? "" : "良い流れを保つ"}${!keep && !guard ? "・" : ""}${guard ? "" : "外の悪い影響や不安から守る"} が無い）`, status: "warn",
+    comment: "お守りアートの働きは「今日視えた良い流れを保つ」と「外からの悪い影響や不安から守る」の2つを必ず盛り込みます（言い回しは毎回変える）",
+    suggestion: "アートの案内に2つの働きを1文ずつ添える" });
+  // 順序: アートの案内は無料鑑定の案内より前（アート受取者への追加案内として鑑定を出す）
+  const artAt = tail.search(art);
+  const kanteiAt = tail.search(/無料の?霊視鑑定|無料鑑定/);
+  if (kanteiAt >= 0 && artAt > kanteiAt + 300) items.push({ name: "お守りアートの案内が無料鑑定の後に来ている", status: "warn",
+    comment: "特典のお守りアートを先に案内し、「アートを受け取った方への追加案内」として無料の霊視鑑定を出す順序です",
+    suggestion: "アートの段落を無料鑑定の案内の前に移す" });
+  return items;
+}
+
+// 1枚目（お守りのカード）で行動を指示していないか（行動の提案は4枚目の1箇所だけ）
+export function scanFirstCardNoAction(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  if (!looksLikeFullScript(t)) return [];
+  const segs = cardSegments(t);
+  const first = segs.find((s) => s.n === 1);
+  if (!first || segs.length < 3) return [];
+  const body = t.slice(first.start, first.end);
+  const ACTION = /(紙に書|書き出|唱え|呟いて|飲んで|淹れて|置いて|持ち歩|手を当て|深呼吸|を飲む|参拝|神社|お風呂|塩|片付け|掃除|散歩|歩いて|送ってみ|連絡してみ|メッセージを送)[^。]{0,20}(ください|みましょう|てみて|おきましょう)/g;
+  const hits: string[] = [];
+  for (const m of body.matchAll(ACTION)) { const s = sentenceOf(body, m.index ?? 0); if (!hits.includes(s)) hits.push(s); if (hits.length >= 3) break; }
+  if (hits.length === 0) return [];
+  return [{ name: `1枚目で行動を指示している（${hits.length}箇所）`, status: "warn",
+    comment: `1枚目は今の疲れへの共感と安心を渡すお守りのカードで、行動の指示は出しません。行動の提案は4枚目の1箇所だけです。該当: ${hits.map((h) => `「${h}」`).join(" ／ ")}`,
+    suggestion: "1枚目の行動の文を削り、「無理に動かなくていい」の安心の言葉に置き換える。行動は4枚目でまとめて渡す" }];
+}
+
+// 口コミ2件の属性の分散（年代・悩みの種類が被っていないか）
+export function scanProofDemographics(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  if (!looksLikeFullScript(t)) return [];
+  const sentences = t.split(/(?<=[。！？!?])/);
+  const proofs = sentences.filter((s) => /([2-6２-６]0代|[2-6２-６]0歳|女性|男性)の?(方|女性|男性|お客様|相談者)?(も|が|は)/.test(s) && /(鑑定|LINE|相談)/.test(s));
+  if (proofs.length < 2) return [];
+  const ages = proofs.map((s) => (s.match(/[2-6２-６]0(代|歳)/) || [""])[0]).filter(Boolean);
+  const items: QualityCheckItem[] = [];
+  if (ages.length >= 2 && new Set(ages).size < ages.length) items.push({ name: `口コミの年代が被っている（${ages[0]}）`, status: "warn",
+    comment: "中盤と終盤の口コミは、年代・悩みの種類（音信不通・秘密の恋・片思い等）・展開が被らないように分散させます",
+    suggestion: "片方の年代を変える（30代／50代 等）" });
+  const kinds = [/音信不通|連絡が途絶え|連絡が来な/, /家庭を持つ|秘密の恋|複雑な|不倫|既婚/, /片思い|想いを伝えられ/, /復縁|別れ|元彼|元カレ|元夫/, /遠距離|会えない/];
+  const kindHits = proofs.map((s) => kinds.findIndex((k) => k.test(s))).filter((k) => k >= 0);
+  if (kindHits.length >= 2 && new Set(kindHits).size < kindHits.length) items.push({ name: "口コミの悩みの種類が被っている", status: "warn",
+    comment: "2件の口コミが同じ種類の悩み（例: どちらも音信不通）になっています。年代・悩みの種類・展開を分散させる決まりです",
+    suggestion: "片方を別の悩み（秘密の恋・片思い・復縁 等）の方の話にする" });
+  return items;
 }
 
 // 不合格（fail）にする種類は6つだけ: 日本語が通らない／回りくどくて理解できない／言うべき内容の欠落／矛盾／構成ルールからの深刻な逸脱／カードの読み間違い。
@@ -1511,5 +1584,8 @@ export function runMechanicalChecks(script: string, approvedScripts?: string[], 
     ...soften(scanConditionalAddress(script)),
     ...soften(scanHardWordsAndOfficeTone(script)),
     ...soften(scanClosingLength(script)),
+    ...scanOmamoriArt(script),
+    ...soften(scanFirstCardNoAction(script)),
+    ...soften(scanProofDemographics(script)),
   ];
 }
