@@ -716,7 +716,7 @@ export function scanBodyEssentials(script: string): QualityCheckItem[] {
   const items: QualityCheckItem[] = [];
   const lineAt = lastLineMention(t);
   const body = t.slice(0, lineAt);
-  if (!/[0-9０-９]+日後|[0-9０-９]+のつく日|[0-9０-９]+週間(後|以内)|[0-9０-９]+か月(後|以内)|数日(後|で|のうち)/.test(body)) {
+  if (!/[0-9０-９]+日後|[0-9０-９]+のつく日|[0-9０-９]+週間(後|以内)|[0-9０-９]+か月(後|以内)|数日(後|で|のうち)|[0-9０-９]+分(後|ほど)|(頃|ころ)(まで|に)|を迎える(頃|ころ)|(年末|お正月|クリスマス|バレンタイン|節分|春|夏|秋|冬)(まで|の頃|に入|にかけて)/.test(body)) {
     items.push({ name: "全文: 本編に時期の予言が無い", status: "warn",
       comment: "本編に「◯日後」「◯週目」「◯の頃」のような時期の予言がありません。時期は満足度と既成事実化の柱です（抽選ブロックの【時期の予言の型】を本編の1箇所で使う）",
       suggestion: "5枚目か最後のカードの1箇所で、割り当てられた型（季節の節目／サイン起点／2幕コントラスト／時間帯）で時期を出す。3段階テンプレは使わない。出した場合、終盤の未知数に「時期」は使わない" });
@@ -1394,9 +1394,10 @@ export function scanPersonCountMix(script: string): QualityCheckItem[] {
 // 複数・場合分けの呼びかけ（「〜な方なら」「〜の方は」「〜な人なら」）。復縁両取りの指定分岐は対象外
 export function scanConditionalAddress(script: string): QualityCheckItem[] {
   const t = script.replace(/\s+/g, "");
-  const ALLOW = /戻ってくる人|離れた人がいる|新しい出会いを待っている人|顔が浮かんだ|当たっていた|当てはまらない|該当しな|星座|座の方|まだの方|まだ書いて|今も連絡|途切れて|連絡先を知ら|しばらく離れて|今も会えて|まだ出会って|形(です|で届|で来)/;
+  const ALLOW = /戻ってくる人|離れた人がいる|新しい出会いを待っている人|顔が浮かんだ|当たっていた|当てはまらない|該当しな|星座|座の方|まだの方|まだ書いて|今も連絡|途切れて|連絡先を知ら|しばらく離れて|今も会えて|まだ出会って|形(です|で届|で来)|ご覧の方|テレビ|パソコン|スマホで見/;
   const hits: string[] = [];
-  for (const m of t.matchAll(/[^。、「」]{2,18}(な方|の方|な人|の人|という方|という人)(なら|は、|には|であれば|だったら)/g)) {
+  for (const m of t.matchAll(/[^。、「」]{2,18}(?<!あの|その|この|あ|そ|こ)(な方|の方|な人|の人|という方|という人)(なら|は、|には|であれば|だったら)/g)) {
+    if (/(あの|その|この)人(は|なら|には)/.test(m[0])) continue;
     const sent = sentenceOf(t, m.index ?? 0);
     if (ALLOW.test(sent)) continue;
     if (!hits.includes(sent)) hits.push(sent);
@@ -1440,7 +1441,7 @@ export function scanClosingLength(script: string): QualityCheckItem[] {
   const idx = allIndexes(t, /(最後の(1枚|カード)|[5-9５-９]枚目)(です|を|、|。|にいき|めくり|引き)/g);
   const lastCard = idx.length > 0 ? idx[idx.length - 1] : -1;
   if (lastCard < 0) return [];
-  const sumAt = t.slice(lastCard).search(/(カード|今日)のまとめ|まとめ(です|ますね|させて)|今日のカードの流れ|おさらい|さて[、。]/);
+  const sumAt = t.slice(lastCard).search(/(カード|今日)のまとめ|まとめ(です|ますね|させて)|今日のカードの流れ|カードの流れを|振り返(り|っ)て|おさらい|さて[、。]/);
   const start = sumAt >= 0 ? lastCard + sumAt : -1;
   if (start < 0) return [];
   const len = t.length - start;
