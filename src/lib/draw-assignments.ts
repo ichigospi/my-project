@@ -84,6 +84,8 @@ export function parseDrawAssignments(spec: string | undefined | null): DrawAssig
   // 本編（位置はAIが決める）
   const spices = linesUnder(spec, /^【スパイス演出/, 3).filter((l) => /^\d+\./.test(l));
   spices.forEach((l) => push("本編", "spices", "スパイス演出", l));
+  const timing = linesUnder(spec, /^【時期の予言の型/, 2);
+  const tp = firstMatching(timing, /今回の型/); if (tp) push("5枚目", "timing", "時期の予言の型", tp.replace(/^- 今回の型[:：]\s*/, ""));
 
   // 口コミ
   const proof = linesUnder(spec, /^【社会的証明エピソードの型/, 3);
@@ -91,7 +93,8 @@ export function parseDrawAssignments(spec: string | undefined | null): DrawAssig
   const p2 = firstMatching(proof, /終盤の報告/); if (p2) push("終盤", "social_proof", "終盤の報告", p2.replace(/^- 終盤の報告[:：]\s*/, ""));
 
   // 終盤
-  const close = linesUnder(spec, /^【終盤クロージングの割り当て/, 6);
+  const close = linesUnder(spec, /^【終盤クロージングの割り当て/, 7);
+  const flow = firstMatching(close, /終盤の進行パターン/); if (flow) push("終盤", "closing_flow", "終盤の進行パターン", flow.replace(/^- 終盤の進行パターン[:：]\s*/, ""));
   const tone = firstMatching(close, /重CTA前の理由づけ/); if (tone) push("終盤", "contrast", "重CTA前の理由づけ", tone.replace(/^- 重CTA前の理由づけ[:：]\s*/, ""));
   const contrast = firstMatching(close, /対比型の比喩/); if (contrast) push("終盤", "contrast", "対比型の比喩", contrast.replace(/^- 対比型の比喩[:：]\s*/, ""));
   const scarcity = firstMatching(close, /枠の切迫/); if (scarcity) push("終盤", "scarcity", "枠の切迫", scarcity.replace(/^- 枠の切迫[:：]\s*/, ""));

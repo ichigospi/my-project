@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { timingBasisBlock } from "@/lib/timing";
 import { callAi } from "@/lib/ai-call";
 import { worldviewPromptBlock } from "@/lib/worldview";
 import { formatEssenceForPrompt } from "@/lib/script-analysis-store";
@@ -12,10 +13,6 @@ import { reallocateSkeletonChars } from "@/lib/skeleton-chars";
 export const maxDuration = 300;
 
 
-// 日本時間の今日の日付（時期訴求の基準日として全プロンプトに注入する）
-function jstToday(): string {
-  return new Date().toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric" });
-}
 
 export async function POST(request: NextRequest) {
   const body = await request.json();
@@ -217,10 +214,8 @@ ${worldviewPromptBlock()}
 - 下記【チャンネル共通ルール】等で必須とされた要素は、元ネタに無くても専用セクションとして骨組みに必ず組み込むこと
 - 特に「LINE誘導ブロック」「放置危険性の警告」がルールで要求されていれば、CTA付近に独立セクションとして必ず入れる。これらが欠けた骨組みは失格
 
-【時期訴求の基準日（必達）】
-- 今日は${jstToday()}（日本時間）です。時期に関する訴求・予言（「この夏」「◯月」「3ヶ月以内」「年内」等）はすべて今日を基点にすること
-- すでに過ぎた月・時期を未来の予言として語るのは禁止（例: 7月下旬の動画で「6月、7月、8月が転換点」はNG。「8月、9月、10月」「今日からの3ヶ月」のように今日から始まる未来で語る）
-- 元ネタや骨組みに具体的な月・季節が書かれていても、そのままコピーせず今日基点の時期に置き換えること
+${timingBasisBlock()}
+- 【時期は本編の1箇所に集約】骨組みでは時期の予言を置くセクションを1つ（5枚目か最後のカード）に決め、他のカードに時期を書かない。3段階テンプレは使わず、抽選ブロックの【時期の予言の型】に従う
 
 【タイトル整合性（必達）】
 - テーマ／タイトルに含まれる数字・スケール・約束（「億」「3分後」「100万人に一人」等）を、骨組みのどのセクションで・どう回収するかを設計に明記すること

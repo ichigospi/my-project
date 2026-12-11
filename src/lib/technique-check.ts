@@ -19,6 +19,7 @@ export const REQUIRED_BANKS = new Set([
   "opening_hooks", "mid_hooks", "selection", "openingLine", "feelingBody", "feelingTail",
   "comment_cta", "light_cta", "social_proof", "strawmen", "break_styles", "advice", "scarcity",
   "proofs", "futureScale", "alreadyStarted", "negpos", "contrast", "regular",
+  "timing", "closing_flow",
 ]);
 
 export function buildTechniqueCheckPrompt(script: string, specs: TechniqueSpec[]): string {
