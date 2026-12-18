@@ -48,3 +48,15 @@ next-env.d.ts
 # video_system: 書き出し動画・デモ生成素材はコミットしない
 video_system/projects/*/output/
 video_system/projects/sample_short/assets/
+# video_system/VSL: 録音・生成素材・作業フォルダ・編集パッケージはコミットしない
+video_system/projects/*/work/
+video_system/projects/*/edit_package/
+video_system/projects/*/assets/voice.*
+video_system/projects/*/assets/*.mp4
+video_system/projects/*/assets/*.mov
+video_system/projects/*/assets/*.wav
+video_system/projects/*/assets/*.mp3
+video_system/assets_library/graphics/
+video_system/assets_library/se/*/_placeholder_*.wav
+__pycache__/
+*.pyc

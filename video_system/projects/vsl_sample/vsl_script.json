@@ -1,0 +1,24 @@
+{
+  "character": "A calm Japanese man in his late 20s, beige haori over dark kimono, Japanese garden with golden pavilion",
+  "sentences": [
+    {"text": "あなたに{g:巨億を引き寄せる素質}があるのか、\nこの動画を見れば全て分かります。", "shot": "talk", "prompt": "", "pool": "", "se": "whoosh", "sparkle": false, "number": null},
+    {"text": "{g:巨億}と聞くと、{b:自分には関係ない}と\n思うかもしれません。", "shot": "talk", "prompt": "", "pool": "", "se": "", "sparkle": false, "number": null},
+    {"text": "ですが、この動画にたどり着いたあなたは、\n{g:巨億を引き寄せる可能性}が非常に高いです。", "shot": "talk", "prompt": "", "pool": "", "se": "shine", "sparkle": true, "number": null},
+    {"text": "聞き終わる頃には、あなたの中で\n眠っている{g:金運}に気づくはずです。", "shot": "broll", "prompt": "A golden bowl glowing softly in a dark traditional Japanese wooden room, dust particles drifting in a warm light beam, slow push-in, cinematic, photorealistic", "pool": "golden_bowl_dark", "se": "", "sparkle": true, "number": null},
+    {"text": "こんにちは、しゅうです。", "shot": "talk", "prompt": "", "pool": "", "se": "whoosh", "sparkle": false, "number": null},
+    {"text": "お金の波動を統計で読んでいます。", "shot": "broll", "prompt": "Close-up of a calligraphy brush writing on washi paper on a low wooden desk, hands in a beige kimono sleeve, soft window light, shallow depth of field, cinematic", "pool": "calligraphy_hands", "se": "", "sparkle": false, "number": null},
+    {"text": "今日は、{g:巨億を引き寄せる}人の\n特徴を5つお話しします。", "shot": "talk", "prompt": "", "pool": "", "se": "", "sparkle": false, "number": null},
+    {"text": "一つでも当てはまれば、\nあなたにはその{g:素質}があります。", "shot": "broll", "prompt": "A Japanese woman in her 50s looking up thoughtfully by a sunlit window with sheer curtains, profile view, warm natural light, cinematic, photorealistic", "pool": "woman_window_hopeful", "se": "", "sparkle": false, "number": null},
+    {"text": "まず一つ目の特徴は、\n{b:自分ばかり苦労してきた}人です。", "shot": "title", "prompt": "Back view of a person in a pale kimono sitting seiza in a dim tatami room facing shoji screens, a single paper lantern glowing, moody warm light, cinematic", "pool": "seiza_back_lantern", "se": "shine", "sparkle": false, "number": 1},
+    {"text": "若い頃から、\nなぜか{b:損な役回り}が回ってくる。", "shot": "broll", "prompt": "A young Japanese worker carrying heavy cardboard boxes in a dim warehouse while coworkers chat in the background, handheld, muted colors, cinematic, photorealistic", "pool": "worker_boxes", "se": "", "sparkle": false, "number": null},
+    {"text": "同じように働いても、\n大変なところはいつもあなた。", "shot": "broll", "prompt": "A Japanese woman in her 40s working alone at a desk late at night in a dark office, laptop glow on her face, rain on the window, cinematic, photorealistic", "pool": "woman_office_night", "se": "", "sparkle": false, "number": null},
+    {"text": "周りが楽をしているように見えて、\n{b:ため息をついた夜}もあったはずです。", "shot": "broll", "prompt": "A Japanese woman in her 50s sighing alone at a dim kitchen table at night, head resting on her hand, single warm lamp, slow push-in, cinematic, photorealistic", "pool": "woman_kitchen_sigh", "se": "impact", "sparkle": false, "number": null},
+    {"text": "なぜ自分ばかり、\nこんなに{b:苦労}してきたのか。", "shot": "broll", "prompt": "A person seen from behind walking up a misty forest stone path carrying a heavy load of firewood, soft morning fog, cinematic, photorealistic", "pool": "forest_heavy_load", "se": "", "sparkle": false, "number": null},
+    {"text": "それだけ多くのものを、\n背負える人だったからです。", "shot": "broll", "prompt": "A person seen from behind walking up a misty forest stone path carrying a heavy load of firewood, soft morning fog, cinematic, photorealistic", "pool": "forest_heavy_load", "se": "", "sparkle": false, "number": null},
+    {"text": "その重さを一人で抱えてきた方に、\n僕はまず伝えたいんです。", "shot": "talk", "prompt": "", "pool": "", "se": "whoosh", "sparkle": false, "number": null},
+    {"text": "よく持ちこたえてきましたね。", "shot": "talk", "prompt": "", "pool": "", "se": "", "sparkle": false, "number": null},
+    {"text": "{b:苦労ばかりの人生}は、\n損に見えるかもしれません。", "shot": "broll", "prompt": "Close-up of feet in white tabi socks and sandals standing on a stone step beside a garden pond, fallen red maple leaves around, soft light, cinematic", "pool": "tabi_feet_leaves", "se": "", "sparkle": false, "number": null},
+    {"text": "ですが背負ってきた重さの分だけ、", "shot": "talk", "prompt": "", "pool": "", "se": "whoosh", "sparkle": false, "number": null},
+    {"text": "受け止められる{g:お金の量}も\n大きくなっていくんです。", "shot": "broll", "prompt": "A golden bowl glowing softly in a dark traditional Japanese wooden room, dust particles drifting in a warm light beam, slow push-in, cinematic, photorealistic", "pool": "golden_bowl_dark", "se": "shine", "sparkle": true, "number": null}
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "voice": "assets/voice.wav",
+  "script_text": "script.txt",
+  "script": "vsl_script.json",
+  "width": 1920, "height": 1080, "fps": 30,
+  "output": "output/final.mp4",
+
+  "character": {
+    "description": "A calm Japanese man in his late 20s with soft dark hair, wearing a beige haori over a dark kimono, standing in a Japanese garden with a golden pavilion and pond behind him",
+    "ref_images": [],
+    "talk_backgrounds": [
+      "standing in a serene Japanese garden with a golden pavilion and pond behind, autumn, soft daylight",
+      "sitting calmly inside a traditional wooden room with shoji screens, warm light",
+      "standing by a stone lantern and maple trees, late afternoon light"
+    ]
+  },
+  "audience": "40〜60代の女性。日々の生活や人間関係に疲れを感じ、金運や占いに関心がある",
+
+  "generation": {
+    "broll_video_ratio": 0.6,
+    "clip_seconds": 5,
+    "budget_usd": 60,
+    "concurrency": 4
+  },
+  "telop": { "max_chars_per_line": 20 },
+  "se": { "density": 0.35, "volume_db": -14 },
+  "bgm": { "src": "assets/bgm.mp3", "db_below_voice": 26, "fade_out": 3.0 },
+  "edit_package": true
+}

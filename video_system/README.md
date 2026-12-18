@@ -28,6 +28,16 @@ Claude Code に「動画を作って」と指示すると、台本作成 → 素
 - 大きい動画素材を扱う場合はローカル利用を推奨
 - `projects/*/output/` と動画・音声バイナリは `.gitignore` 対象（成果物はチャットで受け渡し）
 
+## VSL（セールス動画）自動生成
+
+台本テキスト＋録音した声から、AIキャラ口パク・AI Bロール・テロップ・SE・BGM付きの動画を自動で作る。
+外注さんはランチャー（`start-vsl.command` / `start-vsl.bat`）から使う。手順は `vsl_guide.md`。
+
+```bash
+pip install -r video_system/scripts/vsl/requirements.txt     # 初回
+python3 video_system/scripts/vsl/vsl.py video_system/projects/vsl_sample/vsl.json all --mock --preview   # 動作確認
+```
+
 ## サンプルプロジェクト
 
 `projects/sample_short/` に、素材を ffmpeg だけで自動生成して縦ショート動画を作るサンプルがある:

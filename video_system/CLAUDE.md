@@ -10,6 +10,7 @@
 - 「台本を作って」（動画用の文脈の場合）
 - 「テロップを入れて」「BGMを付けて」「字幕を付けて」
 - 「この素材で動画にして」「ショート動画を作って」
+- 「VSLを作って」「セールス動画を作って」「台本と音声から動画にして」「しゅう型の動画」→ **VSLパイプライン**（後述）
 
 ## フォルダ構成
 
@@ -19,10 +20,17 @@ video_system/
 ├── README.md                ← セットアップ手順（ffmpeg・フォント）
 ├── script_template.md       ← 台本テンプレート
 ├── ai_generation_guide.md   ← AI素材生成ガイド（画像・映像・音声・BGM）
+├── vsl_guide.md             ← VSL自動生成パイプラインの手順書（外注向け＋設計メモ）
 ├── scripts/
-│   └── render_video.py      ← timeline.json → 動画レンダリング（ffmpeg）
+│   ├── render_video.py      ← timeline.json → 動画レンダリング（ffmpeg）
+│   └── vsl/                 ← VSLパイプライン（台本+肉声 → 素材生成 → テロップ → SE → 書き出し）
+│       ├── vsl.py           ← 入口: plan / align / assets / render / all
+│       ├── plan_prompt.md   ← 演出プランのルール（Claude API でも手動でも同じ）
+│       └── ...
 ├── assets_library/          ← プロジェクト横断で使い回す素材置き場
-│   ├── bgm/                 # BGM・効果音
+│   ├── bgm/                 # BGM
+│   ├── se/                  # 効果音（whoosh/shine/pop/impact の種類別フォルダ）
+│   ├── graphics/            # 自動生成の帯・バッジ・矢印・キラキラ（gitには含めない）
 │   ├── footage/             # 映像素材
 │   ├── images/              # 画像素材（ロゴ等）
 │   └── fonts/               # 追加フォント
@@ -139,6 +147,27 @@ python3 video_system/scripts/render_video.py video_system/projects/<名前>/time
 6. X投稿用の完成尺は 140秒以内。超える場合はユーザーに分割 or カットを提案する
 7. レンダリング後は必ず長さ・サイズを報告し、リモートセッションでは動画ファイルをユーザーに送付する
 
+## VSLパイプライン（台本＋肉声 → 完成動画）
+
+「静止画AIキャラの口パク＋AI生成Bロール＋1文1テロップ＋SE」型のセールス動画を、
+**完成済み台本テキストと録音した肉声** から自動生成する。詳細は `vsl_guide.md`。
+
+```bash
+python3 video_system/scripts/vsl/vsl.py video_system/projects/<名前>/vsl.json all          # 全部
+python3 video_system/scripts/vsl/vsl.py video_system/projects/<名前>/vsl.json all --mock --preview   # APIなしで動作確認
+python3 video_system/scripts/vsl/vsl.py video_system/projects/<名前>/vsl.json render       # 設定を直した後の再書き出し
+```
+
+### AI向け手順
+
+1. `projects/vsl_sample/` をコピーしてプロジェクトを作る。`script.txt`（1行1文）と `assets/voice.wav` をユーザーに置いてもらう
+2. **演出プラン**: `ANTHROPIC_API_KEY` があれば `plan` 工程が自動で作る。無い場合は自分が `scripts/vsl/plan_prompt.md` のルールに従って `vsl_script.json` を書く（文字は一切変えない。talk は20〜30%。pool で共用。色タグは1文0〜2箇所）
+3. `align` → `assets` → `render` の順に実行。`assets` は費用見積りが出るので、ユーザーの了承を得てから `--yes` を付ける。`FAL_KEY` が無ければ `--mock` で進め、設定方法を案内する
+4. 完了したら `qc_report.json` の警告（テロップ文字数超過・音声対応の低い文）を確認し、必要なら `vsl_script.json` / `work/timings.json` を直して `render` だけやり直す
+5. 修正依頼の対応先: テロップ文言・色・改行 → `vsl_script.json` の text / Bロール差し替え → 同 prompt を直して `assets` → `render` / SEを増減 → `vsl.json` の `se.density` または文ごとの `se` / BGM音量 → `bgm.db_below_voice`
+6. 仕上げを編集ソフトでやりたい場合は `edit_package/`（FCPXML・SRT・連番クリップ）を案内する
+7. 外注運用の注意: APIキーは渡さずユーザーが発行・管理する。`generation.budget_usd` を必ず設定。生成物（work/ output/ edit_package/ 録音）はコミットしない
+
 ## 環境チェック
 
 初回利用時に以下を確認し、無ければインストールする:
@@ -146,4 +175,7 @@ python3 video_system/scripts/render_video.py video_system/projects/<名前>/time
 ```bash
 which ffmpeg || (apt-get update && apt-get install -y ffmpeg)   # Mac: brew install ffmpeg
 fc-list | grep -qi "CJK" || apt-get install -y fonts-noto-cjk   # 日本語フォント
+# VSLパイプラインを使う場合(極太明朝テロップ・音声解析・素材生成):
+fc-list | grep -qi "Serif CJK JP Black" || apt-get install -y fonts-noto-cjk-extra
+pip install -r video_system/scripts/vsl/requirements.txt
 ```

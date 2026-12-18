@@ -1,0 +1,6 @@
+faster-whisper>=1.1
+pykakasi>=2.3
+fal-client>=0.5
+anthropic>=0.80
+pillow>=10
+numpy
