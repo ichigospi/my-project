@@ -38,6 +38,7 @@ def main():
     ap.add_argument("--yes", action="store_true")
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--preview", action="store_true")
+    ap.add_argument("--only", choices=["talk", "clip"], help="assets: 口パク(talk)だけ / Bロール(clip)だけ生成する")
     ap.add_argument("--assume-auth", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
 

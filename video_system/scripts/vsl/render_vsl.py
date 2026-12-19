@@ -256,8 +256,10 @@ def main(project, args):
             inputs += ["-stream_loop", "-1", "-i", gfx["sparkle"]]
             n_in += 1
             enable = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in sparkle_spans)
-            filters.append(f"[{sp_idx}:v]scale={w}:{h},format=yuv420p[spk]")
-            filters.append(f"[{last}][spk]blend=all_mode=screen:all_opacity=0.85:enable='{enable}':shortest=1[v2]")
+            # screen 合成は RGB で行う(YUV のまま blend すると色差面まで明るくなりマゼンタに転ぶ)
+            filters.append(f"[{sp_idx}:v]scale={w}:{h},format=gbrp[spk]")
+            filters.append(f"[{last}]format=gbrp[vbase]")
+            filters.append(f"[vbase][spk]blend=all_mode=screen:all_opacity=0.85:enable='{enable}':shortest=1,format=yuv420p[v2]")
             last = "v2"
         # ASS テロップ
         fontsdir = os.path.join(project.library_dir, "fonts")

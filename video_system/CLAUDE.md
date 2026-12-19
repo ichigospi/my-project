@@ -162,7 +162,7 @@ python3 video_system/scripts/vsl/vsl.py video_system/projects/<名前>/vsl.json 
 
 1. `projects/vsl_sample/` をコピーしてプロジェクトを作る。`script.txt`（1行1文）と `assets/voice.wav` をユーザーに置いてもらう
 2. **演出プラン**: `ANTHROPIC_API_KEY` があれば `plan` 工程が自動で作る。無い場合は自分が `scripts/vsl/plan_prompt.md` のルールに従って `vsl_script.json` を書く（文字は一切変えない。talk は20〜30%。pool で共用。色タグは1文0〜2箇所）
-3. `align` → `assets` → `render` の順に実行。`assets` は費用見積りが出るので、ユーザーの了承を得てから `--yes` を付ける。`FAL_KEY` が無ければ `--mock` で進め、設定方法を案内する
+3. `align` → `assets` → `render` の順に実行。`assets` は費用見積りが出るので、ユーザーの了承を得てから `--yes` を付ける。`FAL_KEY` が無ければ `--mock` で進め、設定方法を案内する。クラウド環境でキーがネットワークシークレットとして保存されている場合は `FAL_KEY=proxy-injected` のようなダミー値で実行する。`--only talk|clip` で部分生成できる
 4. 完了したら `qc_report.json` の警告（テロップ文字数超過・音声対応の低い文）を確認し、必要なら `vsl_script.json` / `work/timings.json` を直して `render` だけやり直す
 5. 修正依頼の対応先: テロップ文言・色・改行 → `vsl_script.json` の text / Bロール差し替え → 同 prompt を直して `assets` → `render` / SEを増減 → `vsl.json` の `se.density` または文ごとの `se` / BGM音量 → `bgm.db_below_voice`
 6. 仕上げを編集ソフトでやりたい場合は `edit_package/`（FCPXML・SRT・連番クリップ）を案内する

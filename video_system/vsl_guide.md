@@ -93,7 +93,7 @@ Claude Code に「`projects/<名前>/script.txt` から `plan_prompt.md` のル�
 |---|---|---|
 | 画像生成（キャラ変化・Bロール静止画） | $0.03〜0.05/枚 | 70〜90枚 |
 | image-to-video 5秒 | $0.1〜0.3/本（Seedance lite 〜 Kling 2.1 std） | 40〜55本（`broll_video_ratio` 0.6 で） |
-| 口パク（静止画+音声） | $0.05〜0.1/秒 | 150〜200秒（talk 25〜30%） |
+| 口パク（sync-lipsync） | $0.05〜0.1/秒 | 150〜200秒（talk 25〜30%） |
 | 演出プラン（Claude） | $0.5〜1/本 | 1回 |
 
 → 1本あたり **おおむね $20〜45**。下げるには `broll_video_ratio` を 0.4 に、pool（共用）を増やす、talk を20%に。上げるなら i2v_model を Kling/Veo に。
@@ -103,10 +103,18 @@ Claude Code に「`projects/<名前>/script.txt` から `plan_prompt.md` のル�
 
 `vsl.json` → `generation.image_model / image_edit_model / i2v_model / lipsync_model` に fal.ai のモデルIDを書く。既定値は `gen_assets.py` の `DEFAULT_GEN`。API入力の形（`image_url`, `audio_url`, `duration`…）が違うモデルに変える場合は `FalProvider` の該当メソッドを直す。
 
+**実素材での検証結果（2026-12）**: 既定の4モデルで90秒ぶん（画像14枚・動画5本・口パク39秒）が **約3.5分・概算 $5** で生成できた。
+
+- 口パクの既定は `fal-ai/sync-lipsync/v2`（静止キャラ動画＋声 → 口だけ動く。4秒を約90秒で返す）。`fal-ai/infinitalk`（頭も動く）も選べるが、待ち行列が長く **1本10〜30分以上** かかることがあるので「最短最速」には向かない
+- 音声は fal の口パクモデルに直接埋め込めない（data URI 不可）ため、fal の ffmpeg ユーティリティ経由で fal 側に置いてから渡している。この経路なら `queue.fal.run` 以外のホスト（ストレージAPI）に触らない
+- 生成がコンテンツ判定で弾かれた場合（書道の手元・後ろ姿・夜のオフィスなど無害なものでも起きる）は、言い換えて1回再試行 → だめなら `fallback_prompt` の差し替え画像。動画化が弾かれたら静止画ズームに逃がす。ログに「差し替え」と出た単位は後で prompt を直して `assets` を再実行する
+- `--only talk` / `--only clip` で口パクだけ・Bロールだけ生成できる（やり直し時に便利）
+- 社内のネットワーク制限がある環境では、生成結果のダウンロード先 `v3.fal.media` `v3b.fal.media` `v2.fal.media` `fal.media` と API の `queue.fal.run` を許可する
+
 ### 速度
 
 - Whisper: CPUで実時間の約1/3（10分音声 → 3〜4分）。GPU があれば `align.device: "cuda"`
-- 素材生成: 並列4（`generation.concurrency`）。10分動画で15〜25分が目安（fal.ai の混雑次第）
+- 素材生成: 並列4（`generation.concurrency`）。90秒ぶんで3〜4分、10分動画で15〜25分が目安（fal.ai の混雑次第）
 - レンダリング: 1080p 10分で5〜8分（4コア）。確認は `--preview`（半解像度）で2分程度
 
 ### 外注運用の歯止め

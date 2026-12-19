@@ -30,16 +30,21 @@ DEFAULT_GEN = {
     "image_edit_model": "fal-ai/nano-banana/edit",
     # 画像→動画。安価寄りの既定。品質重視なら fal-ai/kling-video/v2.1/standard/image-to-video
     "i2v_model": "fal-ai/bytedance/seedance/v1/lite/image-to-video",
-    # 静止画 + 音声 → 口パク動画
-    "lipsync_model": "fal-ai/infinitalk",
+    # 口パク。既定は sync-lipsync(静止画を動画化して渡す: 速い・安定)。
+    # fal-ai/infinitalk(静止画+音声で頭も動く)も指定できるが待ち行列が長く 1本 10〜30分かかることがある
+    "lipsync_model": "fal-ai/sync-lipsync/v2",
     "clip_seconds": 5,
     "broll_video_ratio": 0.6,      # Bロールのうち動画生成にする割合(残りは静止画ズーム)
     "talk_resolution": "720p",
+    "max_talk_seconds": 28,        # 口パク1本の最大長(超える talk 連続は文の切れ目で分割)
+    "lipsync_fps": 25,             # infinitalk の生成フレームレート(num_frames 計算用)
     "aspect_ratio": "16:9",
     "concurrency": 4,
     "budget_usd": 60,
     # 概算単価(USD)。fal.ai のダッシュボードで最新を確認して上書きする
-    "pricing": {"image": 0.04, "i2v_clip": 0.12, "lipsync_per_sec": 0.06},
+    "pricing": {"image": 0.04, "i2v_clip": 0.12, "lipsync_per_sec": 0.10},
+    # 生成が弾かれた(コンテンツ判定)ときの差し替え用プロンプト
+    "fallback_prompt": "Soft golden light over a quiet Japanese garden with a still pond, gentle mist, cinematic, photorealistic, no people, no text",
 }
 
 
@@ -57,11 +62,19 @@ def build_units(plan, timings, gen):
             j = i
             while j + 1 < len(sents) and sents[j + 1]["shot"] == "talk":
                 j += 1
-            start = tim[i]["start"]
-            end = tim[j]["end"]
-            units.append({"kind": "talk", "id": f"talk_{i:03d}", "sentences": list(range(i, j + 1)),
-                          "start": start, "end": end, "duration": round(end - start, 3),
-                          "ref_image": sents[i].get("ref_image")})
+            # 最大長を超えるランは文の切れ目で分割する(口パクモデルの上限対策)
+            max_sec = float(gen.get("max_talk_seconds", 28))
+            k = i
+            while k <= j:
+                m = k
+                while m + 1 <= j and tim[m + 1]["end"] - tim[k]["start"] <= max_sec:
+                    m += 1
+                start = tim[k]["start"]
+                end = tim[m]["end"]
+                units.append({"kind": "talk", "id": f"talk_{k:03d}", "sentences": list(range(k, m + 1)),
+                              "start": start, "end": end, "duration": round(end - start, 3),
+                              "ref_image": sents[k].get("ref_image")})
+                k = m + 1
             i = j + 1
         else:
             i += 1
@@ -113,8 +126,13 @@ def estimate_cost(units, gen):
 
 # ------------------------------------------------------------------ fal ----
 
+class ContentBlocked(Exception):
+    """fal 側のコンテンツ判定で弾かれた(再試行しても無駄)。"""
+
+
 class FalProvider:
-    def __init__(self, gen):
+    def __init__(self, gen, width=1920, height=1080, fps=30):
+        self.w, self.h, self.fps = width, height, fps
         if not os.environ.get("FAL_KEY"):
             die("FAL_KEY が設定されていません(fal.ai の API キー)。--mock でプレースホルダ生成もできます")
         try:
@@ -130,12 +148,32 @@ class FalProvider:
             return self.fal.encode_file(path)
         return self.fal.upload_file(path)
 
+    def host_audio(self, audio_path):
+        """音声を fal 側に置いて URL を得る。
+        口パクモデルは data URI の音声を受け付けないので、fal の ffmpeg ユーティリティに
+        data URI で渡し、fal がホストする mp4(映像は 16x16 の黒・中身は音声)を返してもらう。
+        これなら queue.fal.run 以外のホスト(ストレージ API)に触らずに済む。"""
+        dur = probe_duration(audio_path)
+        black = audio_path + ".black.mp4"
+        if not os.path.exists(black):
+            run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=16x16:r=1",
+                 "-t", f"{dur:.3f}", "-pix_fmt", "yuv420p", black], "black video")
+        res = self._call("fal-ai/ffmpeg-api/merge-audio-video",
+                         {"video_url": self.fal.encode_file(black), "audio_url": self.fal.encode_file(audio_path)},
+                         "音声を fal に配置")
+        return self._first_url(res, ("video",))
+
     def _call(self, model, args, desc):
         log(f"  fal: {model} ({desc})")
         for attempt in range(3):
             try:
                 return self.fal.subscribe(model, arguments=args, with_logs=False)
             except Exception as e:  # noqa: BLE001 - API 側の一時エラーは再試行
+                msg = str(e)
+                if "content_policy" in msg or "flagged by a content checker" in msg:
+                    raise ContentBlocked(msg[:200]) from None
+                if "input_value_error" in msg or "value_error" in msg or "validation" in msg.lower():
+                    raise  # 入力の形が悪いので再試行しない
                 if attempt == 2:
                     raise
                 log(f"  再試行 {attempt + 1}: {e}")
@@ -173,12 +211,43 @@ class FalProvider:
         download(self._first_url(res, ("video",)), out_path)
 
     def lipsync(self, image_path, audio_path, out_path, prompt):
+        model = self.gen["lipsync_model"]
+        if "infinitalk" in model:
+            return self._lipsync_infinitalk(image_path, audio_path, out_path, prompt)
+        return self._lipsync_video(image_path, audio_path, out_path)
+
+    def _lipsync_video(self, image_path, audio_path, out_path):
+        """動画+音声型の口パク(sync-lipsync 等)。静止画を音声の長さの静止動画にして渡す。
+        参考動画と同じ「静止キャラ+口だけ動く」見た目になる。"""
+        dur = probe_duration(audio_path)
+        still_mp4 = audio_path + ".still.mp4"
+        run(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", image_path, "-i", audio_path,
+             "-t", f"{dur:.3f}", "-r", "25",
+             "-vf", f"scale={self.w}:{self.h}:force_original_aspect_ratio=increase,crop={self.w}:{self.h}",
+             "-pix_fmt", "yuv420p", "-c:v", "libx264", "-crf", "23", "-tune", "stillimage",
+             "-c:a", "aac", "-b:a", "128k", "-shortest", still_mp4], "still video")
+        # fal の ffmpeg ユーティリティ経由で fal 側に置く(data URI を直接受けない口パクモデル対策)
+        res = self._call("fal-ai/ffmpeg-api/merge-audio-video",
+                         {"video_url": self.fal.encode_file(still_mp4), "audio_url": self.fal.encode_file(audio_path)},
+                         "素材を fal に配置")
+        src = self._first_url(res, ("video",))
+        args = {"video_url": src, "audio_url": src}
+        if "sync-lipsync" in self.gen["lipsync_model"]:
+            args.update({"model": "lipsync-2", "sync_mode": "cut_off"})
+        res = self._call(self.gen["lipsync_model"], args, f"口パク生成 {dur:.1f}s")
+        download(self._first_url(res, ("video",)), out_path)
+
+    def _lipsync_infinitalk(self, image_path, audio_path, out_path, prompt):
         img = self.upload(image_path)
-        aud = self.upload(audio_path)
+        aud = self.host_audio(audio_path)
+        # フレーム数は音声長に収まる 4n+1 にする(超えると「音声が短い」で弾かれる)
+        fps = int(self.gen.get("lipsync_fps", 25))
+        dur = probe_duration(audio_path)
+        num_frames = max(41, int((dur * fps - 1) // 4) * 4 + 1)
         res = self._call(self.gen["lipsync_model"],
                          {"image_url": img, "audio_url": aud, "prompt": prompt,
-                          "resolution": self.gen["talk_resolution"]},
-                         "口パク生成")
+                          "resolution": self.gen["talk_resolution"], "num_frames": num_frames},
+                         f"口パク生成 {dur:.1f}s")
         download(self._first_url(res, ("video",)), out_path)
 
 
@@ -237,6 +306,19 @@ class MockProvider:
 
 # ------------------------------------------------------------- 実行本体 ----
 
+def ken_burns(still, out_path, u, gen, cfg):
+    """静止画ズーム(Ken Burns)は無料: ffmpeg で動画化。"""
+    dur = max(gen["clip_seconds"], min(12, u.get("total_seconds", 5) + 0.5))
+    w, h, fps = cfg["width"], cfg["height"], cfg["fps"]
+    frames = int(dur * fps)
+    # 静止画1枚を入力(ループさせない)にして zoompan の d=frames で尺を作る。
+    # -loop 1 と組み合わせると入力フレーム数×d のフレームが出て終わらなくなるので注意
+    run(["ffmpeg", "-y", "-loglevel", "error", "-i", still,
+         "-vf", f"scale={w * 2}:{h * 2}:force_original_aspect_ratio=increase,crop={w * 2}:{h * 2},"
+                f"zoompan=z='min(zoom+{0.08 / frames:.6f},1.08)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps={fps},format=yuv420p",
+         "-t", str(dur), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-an", out_path], "ken burns")
+
+
 def cut_audio(voice, start, end, out_path):
     run(["ffmpeg", "-y", "-loglevel", "error", "-ss", str(start), "-to", str(end), "-i", voice,
          "-ar", "48000", "-ac", "1", out_path], "cut audio")
@@ -266,13 +348,17 @@ def main(project, args):
     todo = []
     for u in units:
         key_src = {k: u.get(k) for k in ("kind", "prompt", "mode", "start", "end", "ref_image")}
-        key_src["models"] = [gen["image_model"], gen["i2v_model"], gen["lipsync_model"]]
+        # 関係するモデルだけをキーに含める(口パクモデルを変えても Bロールは作り直さない)
+        key_src["models"] = ([gen["lipsync_model"], gen["talk_resolution"]] if u["kind"] == "talk"
+                             else [gen["image_model"], gen["i2v_model"]])
         u["key"] = short_hash(key_src)
         prev = manifest["units"].get(u["id"])
         u["out"] = os.path.join(clips_dir, f"{u['id']}.mp4")
         u["still"] = os.path.join(clips_dir, f"{u['id']}.png")
         if prev and prev.get("key") == u["key"] and os.path.exists(u["out"]):
             u["cached"] = True
+        elif getattr(args, "only", None) and u["kind"] != args.only:
+            u["skipped"] = True
         else:
             todo.append(u)
 
@@ -296,7 +382,7 @@ def main(project, args):
     if mock:
         provider = MockProvider(gen, cfg["width"], cfg["height"], cfg["fps"])
     else:
-        provider = FalProvider(gen)
+        provider = FalProvider(gen, cfg["width"], cfg["height"], cfg["fps"])
 
     # キャラクター基準画像
     char_cfg = cfg.get("character", {})
@@ -313,6 +399,7 @@ def main(project, args):
         ref_images = [base_ref]
 
     voice = project.voice_path
+    voice_dur = probe_duration(voice)
     talk_bgs = char_cfg.get("talk_backgrounds") or [
         "standing in a serene Japanese garden with a golden pavilion and pond behind, autumn, soft daylight",
         "sitting calmly inside a traditional wooden room with shoji screens, warm light",
@@ -331,25 +418,31 @@ def main(project, args):
                     f"Medium shot, looking at camera, calm gentle expression, mouth closed, "
                     f"photorealistic, cinematic, 16:9", ref_images, img)
             aud = os.path.join(clips_dir, f"{u['id']}.wav")
-            cut_audio(voice, u["start"], u["end"], aud)
+            cut_audio(voice, u["start"], min(u["end"] + 0.4, voice_dur), aud)
             provider.lipsync(img, aud, u["out"], "A calm presenter speaking gently to the camera, subtle natural head movement")
         else:
             still = u["still"]
             if not os.path.exists(still):
-                provider.text_to_image(u["prompt"] + ", no text, no watermark", still)
+                try:
+                    provider.text_to_image(u["prompt"] + ", no text, no watermark", still)
+                except ContentBlocked:
+                    # 判定は揺れるので言い回しを足して1回だけやり直し、だめなら差し替え画像
+                    log(f"  {u['id']}: 画像がコンテンツ判定で弾かれたので言い換えて再試行")
+                    try:
+                        provider.text_to_image(u["prompt"] + ", wholesome everyday scene, tasteful, no text, no watermark", still)
+                    except ContentBlocked:
+                        log(f"  ⚠ {u['id']}: 再試行も弾かれたので差し替え画像(fallback_prompt)にします。後で prompt を直して assets を再実行してください")
+                        u["fallback"] = "image"
+                        provider.text_to_image(gen["fallback_prompt"], still)
             if u["mode"] == "video":
-                provider.image_to_video(u["prompt"] + ". Slow, subtle motion, cinematic.", still, u["out"], gen["clip_seconds"])
+                try:
+                    provider.image_to_video(u["prompt"] + ". Slow, subtle motion, cinematic.", still, u["out"], gen["clip_seconds"])
+                except ContentBlocked:
+                    log(f"  ⚠ {u['id']}: 動画化がコンテンツ判定で弾かれたので静止画ズームにします")
+                    u["fallback"] = (u.get("fallback") or "") + "+still"
+                    ken_burns(still, u["out"], u, gen, cfg)
             else:
-                # 静止画ズーム(Ken Burns)は無料: ffmpeg で動画化
-                dur = max(gen["clip_seconds"], min(12, u.get("total_seconds", 5) + 0.5))
-                w, h, fps = cfg["width"], cfg["height"], cfg["fps"]
-                frames = int(dur * fps)
-                # 静止画1枚を入力(ループさせない)にして zoompan の d=frames で尺を作る。
-                # -loop 1 と組み合わせると入力フレーム数×d のフレームが出て終わらなくなるので注意
-                run(["ffmpeg", "-y", "-loglevel", "error", "-i", still,
-                     "-vf", f"scale={w * 2}:{h * 2}:force_original_aspect_ratio=increase,crop={w * 2}:{h * 2},"
-                            f"zoompan=z='min(zoom+{0.08 / frames:.6f},1.08)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps={fps},format=yuv420p",
-                     "-t", str(dur), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-an", u["out"]], "ken burns")
+                ken_burns(still, u["out"], u, gen, cfg)
         return u
 
     errors = []
@@ -365,8 +458,9 @@ def main(project, args):
                 fut.result()
                 manifest["units"][u["id"]] = {"key": u["key"], "out": os.path.relpath(u["out"], project.work_dir),
                                               "kind": u["kind"], "sentences": u["sentences"],
-                                              "mode": u.get("mode"), "prompt": u.get("prompt", "")}
-                log(f"  [{done}/{len(todo)}] {u['id']} 完了")
+                                              "mode": u.get("mode"), "prompt": u.get("prompt", ""),
+                                              "fallback": u.get("fallback")}
+                log(f"  [{done}/{len(todo)}] {u['id']} 完了" + (f"(差し替え: {u['fallback']})" if u.get("fallback") else ""))
             except Exception as e:  # noqa: BLE001
                 errors.append((u["id"], str(e)))
                 log(f"  [{done}/{len(todo)}] {u['id']} 失敗: {e}")
