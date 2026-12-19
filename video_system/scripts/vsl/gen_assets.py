@@ -125,6 +125,9 @@ class FalProvider:
         self.gen = gen
 
     def upload(self, path):
+        """入力ファイルを fal に渡す。小さいものは data URI(アップロード不要)、大きいものは CDN へアップロード。"""
+        if os.path.getsize(path) <= 6 * 1024 * 1024:
+            return self.fal.encode_file(path)
         return self.fal.upload_file(path)
 
     def _call(self, model, args, desc):
