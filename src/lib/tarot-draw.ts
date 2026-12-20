@@ -1065,7 +1065,12 @@ ${axes}
   // 確率搭載モジュール: 25%でなし / 45%で1つ / 30%で2つ（詰め込みすぎ防止）
   const moduleRoll = Math.random();
   const moduleCount = moduleRoll < 0.25 ? 0 : moduleRoll < 0.7 ? 1 : 2;
-  const optionalModules = shuffle(OPTIONAL_MODULES).slice(0, moduleCount).map((m) =>
+  // 検証中モジュール（前半の無料鑑定の匂わせ）は効果検証のため2本に1本は必ず乗せる。乗せた回は通常枠を1つ減らして詰め込みを防ぐ
+  const trialModule = OPTIONAL_MODULES.find((m) => m.startsWith("【前半の無料鑑定の匂わせ"));
+  const useTrial = !!trialModule && Math.random() < 0.5;
+  const regularPool = shuffle(OPTIONAL_MODULES.filter((m) => m !== trialModule));
+  const regularCount = useTrial ? Math.max(0, moduleCount - 1) : moduleCount;
+  const optionalModules = [...(useTrial && trialModule ? [trialModule] : []), ...regularPool.slice(0, regularCount)].map((m) =>
     m.includes("【裏付けの積み上げ") ? `${m}\n- ${Math.random() < 0.5
       ? "今回は撤回予告も入れる: 冒頭の言い切りの直後に「カードがそう言っていなければ、その通りに言う」と引っ込める余地を一言見せ、締めで「めくっても言い直すところはなかった」と回収する"
       : "今回は撤回予告は入れない（言い切ったまま進める）"}` : m);
@@ -1311,6 +1316,6 @@ export function getScriptBanks(): ScriptBank[] {
     { id: "contrast", label: "対比型の比喩", category: "行動させる（CTA・ワーク）", draw: "毎回1つ抽選", auto: true, items: CONTRAST_METAPHORS },
     { id: "scarcity", label: "枠の切迫", category: "行動させる（CTA・ワーク）", draw: "毎回1つ抽選（数字は毎回変える）", auto: true, items: SCARCITY_STYLES },
     { id: "regular", label: "常連化の直接話法", category: "ファン化・囲い込み", draw: "毎回1つ抽選", auto: true, items: REGULAR_TALK_VARIANTS },
-    { id: "modules", label: "確率搭載モジュール", category: "ファン化・囲い込み", draw: "25%で0個／45%で1個／30%で2個を抽選", auto: true, items: OPTIONAL_MODULES },
+    { id: "modules", label: "確率搭載モジュール", category: "ファン化・囲い込み", draw: "25%で0個／45%で1個／30%で2個を抽選（検証中の「前半の無料鑑定の匂わせ」は2本に1本必ず乗せ、その回は通常枠を1つ減らす）", auto: true, items: OPTIONAL_MODULES },
   ];
 }
