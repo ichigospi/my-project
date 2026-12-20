@@ -329,6 +329,15 @@ const OPENING_SELECTION_LINES = [
   "【開けた理由を最後に明かす型】「この動画、ほとんどの人は開けないんです。流れてきても『自分には関係ない』と飛ばす。でもあなたは開けました。それには意味があります。理由は2つあって、1つは途中で、もう1つは最後にお話しします」と、開けた意味を予告だけして本編に入る。途中（2枚目の前後の言い当て）で1つ目の理由を回収し（「◯◯な人の感じが視えた。それがあなただった」のように言い当てに接続）、終盤（最後のカードの後・まとめの前）で2つ目を本編の結論語で回収する（例: 手のひらの台本なら「開けられたのは、あなたの手がもう上を向きかけていたから。まだ握ったままの人は、こういう動画は開けない」）。禁止語「答えの半分」「半分だけ」は使わず「理由は2つ」の数え方にする。予告した2つは必ず両方回収すること",
 ];
 
+// --- 選別の正当化の理屈（毎回1つ抽選。「開いたのは偶然じゃない／たどり着いた／指が止まった」は7本連続で使われたため、型として回す） ---
+const SELECTION_JUSTIFICATION_STYLES = [
+  "【相手の気持ちが先に届いた型（恋愛・人間関係で有効）】理屈＝相手がまだ言葉にできずにいる気持ちは、送られるより先に視聴者へ伝わる。この動画が気になったこと自体を、その気持ちの先触れとして選別する（動画を開いた行動を理由にしない）。文は毎回その台本のテーマ語（会いたい・謝りたい・戻りたい 等）で作る。登場人物は「あの人」と「あなた」の2人だけにし、「本人」「相手」「こういう形」のような指示語で第三者がいるように見せない",
+  "【タイミング一致型】理屈＝「この動画が出た時期と、あなたの◯◯（テーマ）が動き出す時期が重なっている。だから今日見た」。時間の一致を理由にする。日付（◯月◯日）は出さず、季節・月・「ここ数日」の粒度で言う",
+  "【直感型】理屈＝「派手なタイトルを素通りして、この静かなタイトルで止まれたのは直感が働いた証拠」。選別の根拠を視聴者の直感力に置く。アンチハイプ型の冒頭と相性がよい",
+  "【吸い寄せ型】理屈＝「流れが無い人はこういう動画に出会わない。流れが動き始めている人ほど引き寄せられる」。【吸い寄せ型】の選民演出が割り当てられた回はこれに揃える。それ以外の回で使うなら、「偶然じゃない」「たどり着いた」「指が止まった」の語は使わず、流れの側の言葉だけで言う",
+  "【理由づけ無し型】正当化を言わない。選民宣言のあと、すぐにテーマの言い切りと予告に入る。説明しないことで押しつけ感が消える回を作る",
+];
+
 const SELECTION_HOOKS = [
   "【5秒以内再生型・冒頭1文目に】「この動画が表示されて5秒以内に再生できたあなた、お待ちしてました」（表示→再生という全員が取った行動で選民する）",
   "【無意識の指型・選別の正当化で】「あなたの魂が受け取る準備を終えたからこそ、無意識に指がこの動画を開いたんです」（視聴者自身の行動を魂の選択の証拠にする）",
@@ -987,6 +996,10 @@ export function buildTarotDrawBlock(opts?: { genre?: string; topic?: string; car
   const selectionHook = pick1("selection", SELECTION_HOOKS);
   const openingLine = pick1("openingLine", OPENING_SELECTION_LINES);
   const useSoul = Math.random() < 0.25; // 魂の正当化は4回に1回だけ
+  // 選別の正当化の理屈: 吸い寄せ型の演出が当たった回はそれに揃える。それ以外は吸い寄せ型を除いて抽選（理屈の連続を防ぐ）
+  const justification = selectionHook.startsWith("【吸い寄せ型")
+    ? SELECTION_JUSTIFICATION_STYLES.find((j) => j.startsWith("【吸い寄せ型")) || pick1("justification", SELECTION_JUSTIFICATION_STYLES)
+    : pick1("justification", SELECTION_JUSTIFICATION_STYLES.filter((j) => !j.startsWith("【吸い寄せ型")));
   const spices = pickN("spices", SPICE_TECHNIQUES, 2);
   const feelingBody = pick1("feelingBody", FEELING_TYPES_BODY);
   const feelingTail = pick1("feelingTail", FEELING_TYPES_TAIL);
@@ -1114,6 +1127,12 @@ ${reveals.map((r, i) => `  ${i + 1}枚目:「${r}」`).join("\n")}
 - 「守護天使様に選ばれた一人です」は【選ばれた型】が指定された回だけ使う。他の型の回に書かない（毎回同じ冒頭になるのを防ぐ）
 - 【絞りすぎ禁止】冒頭の言い当て（「〜な人ですよね」）は、そのテーマの悩みを持つほとんどの人に当てはまる抽象度で1つだけ（例: 「一度好きになった人を簡単には諦められない人」）。細かい場面を1つだけ付けない。具体を出すなら複数パターンを並べて当てはまる人を最大化する
 - ※元ネタ準拠モードで元ネタに冒頭フックがある場合は、元ネタのトレースを最優先し、この型は補完として使う
+
+【選別の正当化の理屈（今回の指定・必達）】
+- 「なぜあなたがこの動画を見ているのか」の理由づけは、今回は次の型で作ること:
+  ${justification}
+- 「開いたのは偶然じゃない」「たどり着いた」「指が止まったのは偶然じゃない」「引き寄せられる」の理屈は直近の台本で連続しているので、上の型がそれを指定している回以外は使わない（語を変えても理屈が同じなら同じ扱い）
+- 正当化は2〜3文まで。登場人物が3人いるように見える指示語（本人・相手・こういう形）は使わない
 
 【選民・的中の追加演出（マンネリ防止・必達）】
 - 上の選民宣言に続けて（または溶け込ませて）、今回は次の演出を指定の位置に織り込むこと。宣言の型と内容が重複する場合は1つにまとめる:
@@ -1262,6 +1281,7 @@ export function getScriptBanks(): ScriptBank[] {
     { id: "social_proof", label: "社会的証明エピソードの型", category: "信頼獲得（口コミ・的中）", draw: "毎回2つ抽選（序盤口コミ＋終盤報告）", auto: true, items: SOCIAL_PROOF_EPISODES },
     { id: "scenes", label: "悩みの言い当てシーン", category: "問題提起と自分ごと化", draw: "毎回2つ抽選", auto: true, items: COLD_READING_SCENES },
     { id: "openingLine", label: "冒頭の選民宣言の型", category: "オープニング", draw: "毎回1つ抽選", auto: true, items: OPENING_SELECTION_LINES },
+    { id: "justification", label: "選別の正当化の理屈", category: "オープニング", draw: "毎回1つ抽選（吸い寄せ型の演出が当たった回はそれに揃える）", auto: true, items: SELECTION_JUSTIFICATION_STYLES },
     { id: "proximity", label: "近接既存フック（運命の人はもう近くにいる）", category: "恋愛・出会い系", draw: "出会いテーマで1つ抽選", auto: true, items: PROXIMITY_HOOKS },
     { id: "destinyProfile", label: "運命の人のプロファイル素材（6軸）", category: "恋愛・出会い系", draw: "出会いテーマで各軸1つ抽選", auto: true, items: DESTINY_PROFILE_AXES.flatMap((a) => a.items.map((x) => `${a.axis}: ${x}`)) },
     { id: "admired", label: "「見られている」設定（素敵だと思われている姿）", category: "恋愛・出会い系", draw: "出会いテーマで1つ抽選", auto: true, items: ADMIRED_TRAITS },

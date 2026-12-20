@@ -67,6 +67,7 @@ export const TAROT_WRITING_NORMS = `【台本の規範（これだけは全編�
 // カード枚数が6枚以上のときは「最後のカード」が最終枚、「4枚目」は解決策の役割のカードを指す
 const PLACEMENT: Record<string, { where: string; note?: string }> = {
   openingLine: { where: "オープニングの最初の一文", note: "ここから始める。自己紹介パートは作らない" },
+  justification: { where: "オープニング（選民宣言の直後の『なぜあなたが見ているのか』の理由づけ）", note: "「偶然じゃない／たどり着いた／指が止まった」の理屈は指定された回だけ" },
   selection: { where: "オープニング（選別の正当化の直後）" },
   opening_hooks: { where: "オープニング（最後のカード予告と一緒に、離脱防止の理由づけとして1回）" },
   negpos: { where: "オープニング付近（1回）" },
