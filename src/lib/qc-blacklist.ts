@@ -51,7 +51,7 @@ export const QC_BLACKLIST: BlacklistRule[] = [
   { pattern: /(あなた|相手|向こう|人|我慢する|言われた|黙らせてきた人|苦しめてきた人)の?側(で|に|は|の|が|へ|も)/, level: "warn", label: "〜側（相手の側で／我慢する側）", reason: "「〜側」は禁止語（耳で聞くと意味が取りにくい）", fix: "「相手のほうで」「我慢してきたあなた」のように、側を使わずに言う" },
   { pattern: /(全体|皆さん|みなさん|たくさんの方|多くの方)(に)?向け(の|た)(リーディング|鑑定|動画|カード)|皆さん全員に向けて/, label: "全体向けのリーディング／皆さん向け", level: "fail", reason: "「あなた一人へのメッセージ」という前提を崩している", fix: "「この一度のリーディングでは視きれない」「あなたの場合は」の言い方にする" },
   { pattern: /(復縁を願っている|片思い|音信不通|特定のお相手が浮かばない|出会いを探している)[^。]{0,12}方(も|は|なら|の場合)/, label: "〜の方も／〜の方なら（視聴者の場合分け）", level: "fail", reason: "視聴者を場合分けして呼びかけている（個人向けの前提が崩れる）", fix: "場合分けをせず「あなた」一人に向けて言う。ターゲットは企画で1つに決める" },
-  { pattern: /(お守りアート|特典|プレゼント|ヒーリング(音源|ミュージック|music)|待ち受け(画像)?|壁紙)[^。]{0,20}(ご用意|お渡し|プレゼント|差し上げ|お送り)/, label: "LINE登録の特典", level: "fail", reason: "公式LINEの特典は使わない方針", fix: "案内は無料の霊視鑑定の一本に絞る" },
+  { pattern: /(特典|プレゼント|ヒーリング(音源|ミュージック|music)|壁紙|守護画像)[^。]{0,20}(ご用意|お渡し|プレゼント|差し上げ|お送り)/, label: "お守りアート以外のLINE特典", level: "fail", reason: "公式LINEの特典は守護天使のお守りアートだけ。他の特典（ヒーリング音源・壁紙・守護画像 等）は使わない", fix: "特典はお守りアートに統一し、無料の霊視鑑定の前に紹介する" },
   { pattern: /保証できるわけでは|あくまで(イメージ|目安|参考)です|(本人|彼|彼女|相手)(自身)?の(言葉|行動)から確かめ|特定できません|断定はできません|占いで(は)?(断定|保証)/, label: "占い師の自己否定（AIの免責文）", level: "fail", reason: "読みを自分で打ち消す免責文は世界観を壊す（AIの注意書きが混入している）", fix: "言い切る。ぼかすなら「〜と視えています」「早い人は◯日後」の形で、否定の形にしない" },
   { pattern: /受け取る側/, level: "fail", reason: "目的語のない「受け取る側」は一瞬で意味が取れない", fix: "何を受け取るのかを言う（奇跡を／臨時収入を／連絡を）" },
   { pattern: /守護天使様(は|が|から)[^。]{0,40}(やってほしい|言っています|言ってます|伝えています|おすすめ|(と|って)(伝え|言っ|教え|おっしゃ|告げ|示し)(て|っ)?(くださ|います|てます|ている|てくれ|ていま))/, level: "fail", reason: "本編のアドバイスを守護天使様に帰属させている（無料で守護天使様のメッセージを渡したことになる）", fix: "アドバイスはアリサの言葉か「カードが示している」で言う。守護天使様を主語にするのは固定句と導入の正当化だけ" },
@@ -617,6 +617,50 @@ export function scanDeviceCta(script: string): QualityCheckItem[] {
   return [{ name: "無料鑑定の導線: デバイス別の案内が無い", status: "warn",
     comment: `${missing.join("と")}の案内が見当たりません。無料鑑定の案内は2通りを必ず言う決まりです`,
     suggestion: "「テレビやパソコンで見ている方は画面のQRコードにスマホのカメラをかざす／スマホの方は概要欄のリンクをタップ」の2通りを、毎回違う言い回しで入れる" }];
+}
+
+// 終盤の重CTAの順番: お守りアート（LINE登録特典。役割＝今日視えた流れを維持・固定する）→ 無料の霊視鑑定（役割＝あなたの場合の時期と手段）
+export function scanOmamoriOrder(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  if (!/無料の霊視鑑定|無料鑑定/.test(t)) return [];
+  const o = t.search(/お守りアート/);
+  // 終盤の無料鑑定案内＝LINE・概要欄と一緒に出てくる最後の案内
+  let m = -1;
+  for (const hit of t.matchAll(/無料の霊視鑑定|無料鑑定/g)) {
+    const i = hit.index ?? -1;
+    const around = t.slice(Math.max(0, i - 120), i + 160);
+    if (/LINE|概要欄|QRコード/.test(around)) m = i;
+  }
+  if (o < 0) {
+    return [{ name: "終盤: お守りアートの紹介が無い", status: "fail",
+      comment: "無料の霊視鑑定の案内の前に、公式LINE登録の特典「守護天使のお守りアート」を紹介する決まりです（役割＝今日視えた流れを途切れさせない・維持する）",
+      suggestion: "放置リスクの直後に、公式LINE登録の特典としてお守りアートを1段落で紹介し（理由＝今日視えた流れ・エネルギーの維持）、そのあと同じLINEで無料の霊視鑑定を案内する。言い回しはその台本のコンセプト語で作る" }];
+  }
+  if (m >= 0 && o > m) {
+    return [{ name: "終盤: お守りアートが無料鑑定の後に出ている", status: "warn",
+      comment: "順番は「お守りアート（流れの維持）→無料の霊視鑑定（あなたの場合の時期と手段）」です。逆だと無料鑑定の案内が特典で薄まります",
+      suggestion: "お守りアートの段落を無料鑑定の案内の前に移す" }];
+  }
+  const reasonOk = /(流れ|エネルギー|波動)[^。]{0,30}(途切れ|切れ|維持|保|固定|つなが|留め|とどめ)/.test(t.slice(Math.max(0, o - 160), o + 160));
+  if (!reasonOk) {
+    return [{ name: "終盤: お守りアートの役割が「流れの維持」になっていない", status: "warn",
+      comment: "お守りアートを渡す理由は「今日視えた流れを維持・固定するため」です。「カードを思い出すため」「気持ちを整えるため」のような別の理由にしない",
+      suggestion: "「今日視えたこの流れを途切れさせないために」のように、流れ・エネルギーの維持を理由にする" }];
+  }
+  return [];
+}
+
+// 選別の正当化の理屈の連続: 冒頭1,200字の「開いたのは偶然じゃない／たどり着いた／指が止まった／引き寄せられる」が直近2本の合格台本でも使われていたら3本連続
+const JUSTIFICATION_STOCK = /偶然じゃ|偶然では|たまたまじゃ|指が止ま|直感で指|辿り着|たどり着|引き寄せられ|吸い寄せ|開くことができるのは/;
+export function scanJustificationRepeat(script: string, approvedScripts: string[]): QualityCheckItem[] {
+  const head = (s: string) => s.replace(/\s+/g, "").slice(0, 1200);
+  const m = head(script).match(JUSTIFICATION_STOCK);
+  if (!m) return [];
+  const prev = (approvedScripts || []).slice(0, 2);
+  if (prev.length < 2 || !prev.every((p) => JUSTIFICATION_STOCK.test(head(p)))) return [];
+  return [{ name: `選別の正当化が3本連続で同じ理屈: 「${m[0]}」`, status: "warn",
+    comment: "「開いたのは偶然じゃない／たどり着いた／指が止まった／引き寄せられる」の理屈が、直近2本の合格台本に続いて今回も冒頭に出ています（言い回しを変えても理屈が同じなら視聴者には同じに聞こえます）",
+    suggestion: "抽選ブロックの【選別の正当化の理屈】の型に従って理屈ごと変える（相手の気持ちが先に届いた型／タイミング一致型／直感型／理由づけ無し型）" }];
 }
 
 export function scanStyleHabits(script: string): QualityCheckItem[] {
@@ -1230,6 +1274,8 @@ export function runMechanicalChecks(script: string, approvedScripts?: string[], 
     ...soften(scanStyleHabits(script)),
     ...scanBreakStockPhrases(script),
     ...scanDeviceCta(script),
+    ...scanOmamoriOrder(script),
+    ...soften(scanJustificationRepeat(script, approvedScripts || [])),
     ...scanExcludedCards(script),
     ...scanNudityWords(script),
     ...soften(scanConsecutive(script, approvedScripts || [])),
