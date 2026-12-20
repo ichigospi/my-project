@@ -60,6 +60,11 @@ export const QC_BLACKLIST: BlacklistRule[] = [
   { pattern: /そわそわ/, level: "track", reason: "導入の熱量表現「そわそわ」の使い回し", fix: "熱量の一文は毎回別の言い方にする" },
   { pattern: /答えの半分|残りの半分を.{0,6}カードで/, level: "fail", reason: "抽象フック（答えの半分）: 何が得られるか伝わらない冒頭は禁止", fix: "冒頭は視聴者が得るものを具体的に言う（実る時期に入った・奇跡が舞い込む等）" },
   { pattern: /ふっと/, level: "fail", reason: "「ふっと」は普段の会話で使わない（連絡・通知は擬音と物で映像にする）", fix: "連絡なら「ピコンとスマホに連絡が届く」、息なら「深く息をつく」のように、連想しやすい言い方に" },
+  { pattern: /胸がギュッと高鳴/, level: "warn", reason: "「胸がギュッと高鳴る」は普段の会話で言わない（AIっぽい言い回し）", fix: "「胸が高鳴る」か、場面で言う（「スマホが鳴った瞬間に息が止まる」等）" },
+  { pattern: /(キュン|きゅん)と(し|き)ませんか|鳥肌が立ち/, level: "warn", reason: "感情の押しつけ（キュンとしませんか／鳥肌）。理由より先に感情を指定すると無理やり感が出る", fix: "先に理由（その人が何をしてきたか）を言い、感情は視聴者に委ねる" },
+  { pattern: /受付中かどうか.{0,8}確認|受付を縮小/, level: "warn", reason: "希少性の言い方が弱い（確認させるCTAは面倒に感じられる）", fix: "「枠が埋まり次第、今回の受付は閉じます。ご希望の方は今のうちに」の筋で、今動く理由にする" },
+  { pattern: /振り返りの習慣|高評価を押すことを.{0,10}習慣/, level: "warn", reason: "高評価の意味づけが「習慣」になっていて理想の未来に結ばれていない", fix: "高評価の意味づけはその動画のテーマ（あの人からの連絡・流れ）に結ぶ" },
+  { pattern: /この仕事(の喜び|をやっていて|をしていて)|仕事の喜び/, level: "warn", reason: "鑑定士が「仕事」と言うと営業に聞こえる", fix: "「この役目」「鑑定士をやっていてよかった」のように言い換える" },
   { pattern: /(向き合う|向き合い直す|手放す|変わる)覚悟(が|を|は)/, level: "fail", reason: "覚悟の対象が難易度の高いもの（本当の覚悟に聞こえて視聴者が離れる）", fix: "「結ばれる覚悟」「溺愛される覚悟」「奇跡を迎える覚悟」のように、覚悟と言いつつ中身がメリットになる言い方に" },
   { pattern: /最幸の未来へと、?一歩を踏み出し/, level: "track", reason: "決め台詞は2〜3本に1本のローテーション（毎回入れると飽きられる）", fix: "今回は別の結びに（例: 「あなたの恋は、まもなく大逆転の時を迎えます。私には、もう視えていますからね」）" },
   { pattern: /「?あの日」?(というの)?が、?(まさに)?今日/, level: "track", reason: "既成事実の締め「あの日が今日」の使い回し", fix: "「その分岐点が、まさに今日です」等、言い方を変えるか今回は省く" },
@@ -536,6 +541,79 @@ export function scanCtaMeaning(script: string): QualityCheckItem[] {
       });
     }
   }
+  return items;
+}
+
+// CTAの意味づけで、本文にまだ出ていない概念（サイン・周波数・波動 等）を唐突に使っていないか
+const CTA_CONCEPTS = ["サイン", "周波数", "波動", "加護", "エネルギー", "波長", "扉", "入り口", "鍵", "合図"];
+export function scanCtaConceptIntro(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  const m = t.match(/[^。！？]*(高評価|グッドボタン)[^。！？]*[。！？]/);
+  if (!m || m.index === undefined) return [];
+  const sentence = m[0];
+  const before = t.slice(0, m.index);
+  const missing = CTA_CONCEPTS.filter((c) => sentence.includes(c) && !before.includes(c));
+  if (missing.length === 0) return [];
+  return [{ name: `高評価の意味づけに、まだ説明していない言葉（${missing.join("・")}）`, status: "warn",
+    comment: `「${sentence.slice(0, 60)}…」で「${missing[0]}」を前提にしていますが、ここより前の本文で「${missing[0]}」の話をしていません。視聴者には「何のサイン？」となります`,
+    suggestion: "CTAで使う概念は、その前の本文（冒頭の言い切り・予告）で一度出してから使う。出していないなら、その動画のテーマ語（あの人からの連絡・流れ）で意味づけし直す" }];
+}
+
+// 各カードの「このカードで何を視るか」の宣言と、そのカードの本文が一致しているか
+// 直前の橋（「〜を次のカードで視ます」「◯枚目では〜を視ます」）か、カード冒頭の宣言から要素を拾い、そのカードの区間に対応語があるかを見る
+const PROMISE_TOPICS: { key: string; promise: RegExp; body: RegExp }[] = [
+  { key: "時期", promise: /時期|いつ(動|来|始)|日にち|タイミング/, body: /日後|日以内|週間|か月|ヶ月|週目|年内|年明け|早ければ|遅くとも|月(中|末|初)/ },
+  { key: "理由", promise: /なぜ|理由|原因|根っこ|止ま(っ|め)て(い|き)た/, body: /から(です|なんです|。|じゃな|ではな)|理由|原因|せい|怖(い|く|さ)|ため(に|です|なんです)|だけ(って|な|なん)こと/ },
+  { key: "相手の気持ち", promise: /気持ち|本音|想い|どれくらい/, body: /気持ち|本音|想い|会いたい|好き|想って/ },
+  { key: "惹かれているところ", promise: /惹かれ|引かれ|好きな(ところ|部分)|どこ(に|を)/, body: /惹かれ|引かれ|見ている|魅力|好き|そこを/ },
+  { key: "やること", promise: /何をすれば|やってほしい|できること|行動|習慣|アドバイス/, body: /てください|てみて|やること|寝る前|今夜|今週|1つだけ/ },
+  { key: "人物像", promise: /どんな人|人柄|素顔|性格|雰囲気/, body: /人です|タイプ|性格|雰囲気|口数|不器用|落ち着/ },
+  { key: "未来", promise: /未来|この先|結末|どうなる/, body: /未来|この先|段階|変わ(り|っ)|なります|にな(る|り)/ },
+];
+export function scanCardPromises(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  // まとめ（「さて」「今日のカードのまとめ／おさらい」）以降の「N枚目」は振り返りなので対象外
+  const summaryAt = (() => { const a = t.search(/さて、?(今日の)?カード|カードの(まとめ|おさらい)|今日のカードの(まとめ|おさらい)/); return a < 0 ? t.length : a; })();
+  const marks: { n: number; pos: number }[] = [];
+  for (const m of t.matchAll(/([1-9１-９])枚目/g)) {
+    const pos = m.index ?? 0;
+    if (pos >= summaryAt) break;
+    const n = Number(String(m[1]).replace(/[１-９]/g, (d) => String("１２３４５６７８９".indexOf(d) + 1)));
+    // 開示（正位置／逆位置）がその後400字以内に無い「N枚目」は、予告や振り返りの言及なので飛ばす
+    if (!/正位置|逆位置/.test(t.slice(pos, pos + 400))) continue;
+    if (!marks.some((x) => x.n === n)) marks.push({ n, pos });
+  }
+  if (marks.length < 2) return [];
+  marks.sort((a, b) => a.pos - b.pos);
+  const items: QualityCheckItem[] = [];
+  marks.forEach((mk, i) => {
+    const end = i + 1 < marks.length ? marks[i + 1].pos : Math.min(t.length, mk.pos + 2500);
+    const section = t.slice(mk.pos, end);
+    // 宣言: 「N枚目」を含む文＋直前の最大2文（「〜を視ます／聞いてみます／確かめます／めくります／挟みます」の橋だけ）。
+    // 「その前に」を含む文より前は、別のカードの予告なので含めない
+    const sentStart = Math.max(t.lastIndexOf("。", mk.pos - 1) + 1, 0);
+    const sentEnd = (() => { const e = t.indexOf("。", mk.pos); return e < 0 ? Math.min(t.length, mk.pos + 120) : Math.min(e + 1, mk.pos + 160); })();
+    let promise = t.slice(sentStart, sentEnd);
+    let cursor = sentStart;
+    for (let k = 0; k < 2; k++) {
+      const ps = Math.max(t.lastIndexOf("。", cursor - 2) + 1, 0);
+      const prev = t.slice(ps, cursor);
+      if (!prev || cursor - ps > 200) break;
+      if (!/次の(カード|1枚|一枚)|視(ます|てみ|ていき)|聞いてみ|確かめ|めくり|挟み|手がかり|問い/.test(prev)) break;
+      // 「その先のカードで」「最後のカードで」「あとで」は別のカードへの先送りなので、この文は宣言に含めない
+      if (/その先|先のカード|最後のカード|最後に|あとで|後で|後ほど/.test(prev)) { cursor = ps; continue; }
+      promise = prev + promise;
+      cursor = ps;
+      if (/その前に|先に/.test(prev)) break;
+    }
+    const promised = PROMISE_TOPICS.filter((p) => p.promise.test(promise));
+    const unmet = promised.filter((p) => !p.body.test(section.slice(100)));
+    if (unmet.length) {
+      items.push({ name: `${mk.n}枚目: 宣言した中身（${unmet.map((u) => u.key).join("・")}）が本文に無い`, status: "warn",
+        comment: `${mk.n}枚目の直前か冒頭で「${unmet[0].key}を視る」と言っていますが、そのカードの本文に${unmet[0].key}に当たる内容が見当たりません。視聴者は「結局それは？」となります`,
+        suggestion: "宣言どおりの中身をそのカードの中で言う（時期なら「早ければ◯日後」、理由なら「〜からです」）。言えないなら宣言のほうを、そのカードの役割に合わせて直す" });
+    }
+  });
   return items;
 }
 
@@ -1269,6 +1347,8 @@ export function runMechanicalChecks(script: string, approvedScripts?: string[], 
     ...soften(scanMetaphorPileup(script, opts?.imagery)),
     ...soften(scanMissingObject(script)),
     ...soften(scanCtaMeaning(script)),
+    ...soften(scanCtaConceptIntro(script)),
+    ...soften(scanCardPromises(script)),
     ...soften(scanRetentionLoss(script)),
     ...soften(scanTemperature(script)),
     ...soften(scanStyleHabits(script)),

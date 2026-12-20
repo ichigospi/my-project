@@ -908,7 +908,9 @@ ${p.content}`;
           return (
             <div key={a.id} className={`bg-card-bg rounded-lg p-4 shadow-sm border ${analyses.length > 1 && isMain ? "border-accent" : "border-gray-100"}`}>
               <div className="flex items-start justify-between gap-2">
-                <p className="text-sm font-medium truncate">{a.videoTitle}</p>
+                <a href={a.videoUrl || (a.videoId ? `https://www.youtube.com/watch?v=${a.videoId}` : undefined)} target="_blank" rel="noopener noreferrer"
+                  title="YouTubeで元動画を開く（新しいタブ）"
+                  className="text-sm font-medium truncate hover:text-accent hover:underline">{a.videoTitle}</a>
                 {analyses.length > 1 && (isMain ? (
                   <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-accent text-white font-semibold">★メイン</span>
                 ) : (
@@ -951,11 +953,15 @@ ${p.content}`;
           {analyses.map((a) => (
             <div key={a.id} className="bg-card-bg rounded-xl shadow-sm border border-gray-100 overflow-hidden">
               <div className="p-4 flex gap-4 items-start bg-gray-50/50">
-                {a.thumbnailUrl && <img src={a.thumbnailUrl} alt="" className="w-28 h-16 rounded object-cover shrink-0" />}
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-sm">{a.videoTitle}</p>
-                  <p className="text-xs text-gray-500">{a.channelName} · {formatNumber(a.views)}回再生 · スコア {a.score?.overall || "?"}/10</p>
-                </div>
+                <a href={a.videoUrl || (a.videoId ? `https://www.youtube.com/watch?v=${a.videoId}` : undefined)} target="_blank" rel="noopener noreferrer"
+                  title="YouTubeで元動画を開く（新しいタブ）"
+                  className="flex gap-4 items-start flex-1 min-w-0 group">
+                  {a.thumbnailUrl && <img src={a.thumbnailUrl} alt="" className="w-28 h-16 rounded object-cover shrink-0 group-hover:opacity-80 transition-opacity" />}
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-sm group-hover:text-accent group-hover:underline">{a.videoTitle} <span className="text-[10px] text-gray-400 font-normal">↗ YouTube</span></p>
+                    <p className="text-xs text-gray-500">{a.channelName} · {formatNumber(a.views)}回再生 · スコア {a.score?.overall || "?"}/10</p>
+                  </div>
+                </a>
                 <button onClick={() => handleDeleteAnalysis(a)}
                   title="ミスった読み取り結果など、この分析を削除します（分析ライブラリからも削除）"
                   className="shrink-0 text-xs px-2.5 py-1.5 rounded-lg border border-red-200 text-red-500 hover:bg-red-50 transition-colors">
