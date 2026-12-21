@@ -2,6 +2,7 @@
 
 import { nowIso } from "./server-clock";
 import { idbAvailable, idbLoadAll, idbPutMany, idbDeleteMany, resetProjectDb, idbGetHistory, idbPutHistory } from "./project-db";
+import type { ScriptHeading } from "./script-headings";
 
 // ===== ジャンル・スタイル =====
 export type Genre = "love" | "money" | "general" | "relationship";
@@ -220,6 +221,9 @@ export interface ScriptProject {
   // 添削部屋のサムネ指示（合格時にテロップ文言と参考デザイン元URLを合格通知と一緒にディレクターへ送る）
   thumbTelop?: string;
   thumbDesignUrl?: string;
+  // テロップ見出し（画面右上の「N枚目　何を占っているか」。タロットの合格台本に対して生成。編集可）
+  scriptHeadings?: ScriptHeading[];
+  scriptHeadingsAt?: string;
   // タロットの2段階骨組み: カードリーディング部分の抽象ロジック（確認・編集後に具体展開）
   abstractLogic?: string;
   // 構成提案で選択したパターンライブラリのID

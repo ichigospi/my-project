@@ -17,6 +17,7 @@ import { getApiKey } from "@/lib/channel-store";
 import { getAiModel } from "@/lib/ai-model";
 import type { ScriptProject, ReviewComment, RuleProposal, FbVideo, FbInstruction, ReviewLearn, ReviewSummary, ReviewSummaryItem } from "@/lib/project-store";
 import { getScriptHistory, loadScriptHistory } from "@/lib/project-store";
+import { HEADING_MAX, headingLength, headingsToList, renderScriptWithHeadings, type ScriptHeading } from "@/lib/script-headings";
 import TarotCardGallery from "@/components/TarotCardGallery";
 import { paraDiff, diffStats, inlineDiff } from "@/lib/para-diff";
 
@@ -247,6 +248,43 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
     finally { setBanBusy(null); }
   };
 
+  // テロップ見出し（タロットのみ）: 合格時に自動生成。手動で再生成・編集できる
+  const [headingsBusy, setHeadingsBusy] = useState(false);
+  const [headingsError, setHeadingsError] = useState("");
+  const [headingsCopied, setHeadingsCopied] = useState<"list" | "script" | null>(null);
+  const generateHeadings = async (base?: ScriptProject): Promise<ScriptHeading[] | null> => {
+    const cur = base || project;
+    if (cur.style !== "tarot") return null;
+    const script = cur.reviewedScript || cur.generatedScript || "";
+    if (!script.trim()) return null;
+    setHeadingsBusy(true); setHeadingsError("");
+    try {
+      const res = await fetch("/api/script/headings", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ script, title: cur.title, theme: cur.cardPlan?.backbone?.theme || "", cardCount: cur.cardPlan?.slots?.filter((s) => s.card).length || 0, aiApiKey: getApiKey("ai_api_key"), aiModel: getAiModel("check") }),
+      });
+      const data = await res.json().catch(() => ({ error: `サーバーエラー（HTTP ${res.status}）` }));
+      if (data.error) { setHeadingsError(data.error); return null; }
+      return Array.isArray(data.headings) ? (data.headings as ScriptHeading[]) : null;
+    } catch { setHeadingsError("見出しの生成に失敗しました"); return null; }
+    finally { setHeadingsBusy(false); }
+  };
+  const runHeadings = async () => {
+    const hs = await generateHeadings();
+    if (hs) { onUpdate({ ...project, scriptHeadings: hs, scriptHeadingsAt: new Date().toISOString() }); pushSharedSettings(); }
+  };
+  const editHeading = (i: number, text: string) => {
+    const hs = (project.scriptHeadings || []).map((h, k) => (k === i ? { ...h, text } : h));
+    onUpdate({ ...project, scriptHeadings: hs });
+  };
+  const copyHeadings = (mode: "list" | "script") => {
+    const hs = project.scriptHeadings || [];
+    const text = mode === "list" ? headingsToList(hs) : renderScriptWithHeadings(reviewed, hs);
+    navigator.clipboard.writeText(text);
+    setHeadingsCopied(mode);
+    setTimeout(() => setHeadingsCopied(null), 2000);
+  };
+
   const decide = (result: "approved" | "rejected") => {
     const telop = thumbTelop.trim();
     const designUrl = thumbDesignUrl.trim();
@@ -264,7 +302,10 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
       };
       onUpdate(approvedProject);
       // 添削から学ぶ（差分の分析はAIなので非同期。結果はこの企画に保存して下のパネルに出す）
-      void learnFromReview(approvedProject).then((learned) => { if (learned) { onUpdate({ ...approvedProject, reviewLearn: learned }); pushSharedSettings(); } });
+      // テロップ見出し（タロット）も合格時に生成する。2つの非同期結果は片方が片方を消さないよう、順に重ねて保存する
+      let latest: ScriptProject = approvedProject;
+      void learnFromReview(approvedProject).then((learned) => { if (learned) { latest = { ...latest, reviewLearn: learned }; onUpdate(latest); pushSharedSettings(); } });
+      void generateHeadings(approvedProject).then((hs) => { if (hs) { latest = { ...latest, scriptHeadings: hs, scriptHeadingsAt: new Date().toISOString() }; onUpdate(latest); pushSharedSettings(); } });
     } else {
       onUpdate({ ...project, thumbTelop: telop, thumbDesignUrl: designUrl, scriptReviewStatus: "rejected" });
     }
@@ -980,6 +1021,53 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
       {project.scriptReviewStatus === "approved" && (
         <div className="bg-green-50 rounded-xl p-4 border border-green-200 text-sm text-green-700 font-medium">
           ✅ 合格済み。添削後の台本が最終稿として反映されています
+        </div>
+      )}
+
+      {/* テロップ見出し（タロットの合格台本のみ）: 画面右上に出す「N枚目　何を占っているか」 */}
+      {project.scriptReviewStatus === "approved" && project.style === "tarot" && (
+        <div className="mt-4 bg-card-bg rounded-xl p-5 shadow-sm border border-gray-100">
+          <div className="flex items-start justify-between gap-3 mb-1">
+            <div>
+              <h3 className="font-semibold text-sm">🏷 テロップ見出し（画面右上）</h3>
+              <p className="text-xs text-gray-500 mt-1">
+                導入＝今回のテーマ／カード＝「N枚目　何を占うか」（最後は「最後の1枚」）／まとめ・終盤は固定。各{HEADING_MAX}字以内、カード名は入れない。合格時に自動生成。直したい行はそのまま書き換えられます
+              </p>
+            </div>
+            <button onClick={runHeadings} disabled={headingsBusy}
+              className="shrink-0 text-xs px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:border-accent hover:text-accent disabled:opacity-50">
+              {headingsBusy ? "生成中…" : project.scriptHeadings?.length ? "作り直す" : "見出しを作る"}
+            </button>
+          </div>
+          {headingsError && <p className="text-xs text-danger mb-2">{headingsError}</p>}
+          {!project.scriptHeadings?.length && !headingsBusy && (
+            <p className="text-xs text-gray-400 py-2">まだ見出しがありません。「見出しを作る」を押してください</p>
+          )}
+          {!!project.scriptHeadings?.length && (
+            <div className="space-y-1.5 mt-2">
+              {project.scriptHeadings.map((h, i) => {
+                const len = headingLength(h.text);
+                const over = len > HEADING_MAX;
+                const tag = h.kind === "intro" ? "導入" : h.kind === "card" ? `${h.index}枚目` : h.kind === "summary" ? "まとめ" : "終盤";
+                return (
+                  <div key={`${h.kind}-${h.index ?? 0}`} className="flex items-center gap-2">
+                    <span className="w-14 shrink-0 text-[11px] text-gray-500 text-right">{tag}</span>
+                    <input type="text" value={h.text} onChange={(e) => editHeading(i, e.target.value)} onBlur={() => pushSharedSettings()}
+                      className={`flex-1 px-3 py-1.5 rounded-lg border text-sm focus:outline-none focus:border-accent ${over ? "border-red-300 bg-red-50" : "border-gray-200"}`} />
+                    <span className={`w-12 shrink-0 text-[11px] text-right ${over ? "text-red-500 font-semibold" : "text-gray-400"}`}>{len}/{HEADING_MAX}</span>
+                  </div>
+                );
+              })}
+              <div className="flex flex-wrap gap-2 pt-2">
+                <button onClick={() => copyHeadings("list")} className="text-xs px-3 py-1.5 rounded-lg bg-accent text-white hover:bg-accent/90">
+                  {headingsCopied === "list" ? "コピーしました" : "見出し一覧をコピー（テロップ用）"}
+                </button>
+                <button onClick={() => copyHeadings("script")} className="text-xs px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:border-accent hover:text-accent">
+                  {headingsCopied === "script" ? "コピーしました" : "見出し入りの台本をコピー（編集用）"}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
       {project.scriptReviewStatus === "rejected" && (
