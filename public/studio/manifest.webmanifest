@@ -1,0 +1,14 @@
+{
+  "name": "YouTube×スピ占い自動化ツール",
+  "short_name": "スピ占い自動化",
+  "start_url": "/studio/",
+  "scope": "/studio/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1b0a3a",
+  "theme_color": "#2a0c5e",
+  "icons": [
+    { "src": "/studio/icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/studio/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
