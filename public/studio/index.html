@@ -97,7 +97,9 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opa
 @keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.04)}}
 @keyframes spin{to{transform:rotate(360deg)}}
 .hm b{display:block;font:900 30px/1.1 var(--font-body);letter-spacing:.02em;margin:2px 0 4px}
-.hm b.yen{font:700 34px/1.1 var(--font-num);letter-spacing:.01em;color:var(--num);font-variant-numeric:tabular-nums}
+.hm b.yen{font:700 42px/1.05 var(--font-num);letter-spacing:0;color:var(--num);font-variant-numeric:tabular-nums}
+.hero-main{grid-template-columns:72px 1fr;gap:12px}
+.hero-main .orb{width:72px;height:72px}
 .hm .up{color:var(--ok)}
 .hm .plus{display:inline-block;background:var(--gold);color:#5a3d00;border-radius:6px;padding:1px 6px;font:700 11px/1.5 var(--font-num)}
 .hm i{display:block;font-style:normal;font-size:12px;color:var(--fg-dim);font-weight:700;line-height:1.5}
@@ -290,7 +292,7 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opa
       <div class="orb"><span></span></div>
       <div class="hm">
         <div class="eyebrow">今月の売上</div>
-        <b class="yen">¥3,284,560</b>
+        <b class="yen">¥2,284,560</b>
         <i><span class="up">前月比 +18.4%</span>　<span class="plus">+¥19,800</span> 最新の決済</i>
       </div>
     </div>
