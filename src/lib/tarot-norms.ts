@@ -85,6 +85,8 @@ const PLACEMENT: Record<string, { where: string; note?: string }> = {
   break_entry: { where: "3枚目（常識破壊の①＝常識の提示の仕方）", note: "「よく言われますよね」で始めない" },
   endingMeaning: { where: "「終わり」系のカード（死神・塔・ソードの3・ソードの10・カップの5等）が出た枚", note: "該当カードが無ければ使わない" },
   advice: { where: "4枚目（解決策の役割のカード）", note: "アドバイスは1種類だけ。複数のワークを重ねない" },
+  firstFuture: { where: "1枚目（叶った後の生活の変化を1つ描く）", note: "使った回は4枚目の待ち方型と同じ変化の語で呼応させる" },
+  neglect: { where: "終盤の「ただし」（放置リスク）", note: "お守りアートの直前。視聴者の性格を理由にしない" },
   futureScale: { where: "最後のカード（理想の未来の規模）" },
   alreadyStarted: { where: "最後のカードの締め（既成事実化。「流れに入った」まで）" },
   spices: { where: "本編の該当する場面（1回だけ）", note: "型の説明にある場面にだけ入れる" },
