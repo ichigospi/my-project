@@ -97,6 +97,9 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opa
 @keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.04)}}
 @keyframes spin{to{transform:rotate(360deg)}}
 .hm b{display:block;font:900 30px/1.1 var(--font-body);letter-spacing:.02em;margin:2px 0 4px}
+.hm b.yen{font:700 34px/1.1 var(--font-num);letter-spacing:.01em;color:var(--num);font-variant-numeric:tabular-nums}
+.hm .up{color:var(--ok)}
+.hm .plus{display:inline-block;background:var(--gold);color:#5a3d00;border-radius:6px;padding:1px 6px;font:700 11px/1.5 var(--font-num)}
 .hm i{display:block;font-style:normal;font-size:12px;color:var(--fg-dim);font-weight:700;line-height:1.5}
 .pipe{margin-top:10px;padding:12px 6px;display:grid;grid-template-columns:repeat(5,1fr);gap:0;position:relative}
 .pipe::before{content:"";position:absolute;left:10%;right:10%;top:21px;height:3px;background:linear-gradient(90deg,var(--ok) 0 25%,var(--gold-deep) 25% 37%,rgba(86,38,128,.18) 37%);border-radius:2px}
@@ -129,6 +132,7 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opa
 .lg b{font-weight:900;white-space:nowrap}
 .lg i{font-style:normal;color:var(--card-dim);font-weight:700;min-width:0}
 .lg.new i{color:var(--card-fg)}
+.lg .amt{font:700 12px/1 var(--font-num);font-style:normal;color:#5a3d00;background:var(--gold);padding:2px 6px;border-radius:6px;white-space:nowrap;display:inline-block}
 .lg.new::after{content:"NEW";grid-column:3;justify-self:start;font:700 9px/1 var(--font-num);background:rgba(255,31,61,.12);color:#b3121f;border:1px solid rgba(255,31,61,.4);padding:2px 6px;border-radius:999px;margin-top:-2px}
 /* 企画提案カード */
 .plancard{position:relative;cursor:pointer;border:2px solid transparent}
@@ -277,7 +281,7 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opa
   <header class="top">
     <div class="yt" aria-hidden="true"></div>
     <div class="brand">YouTube×スピ占い自動化ツール</div>
-    <div class="live"><span class="dot"></span>稼働中</div>
+    <div class="live"><span class="dot"></span>12月</div>
   </header>
 
   <!-- 画面M: メイン（ランチャー） -->
@@ -285,9 +289,9 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opa
     <div class="card hero-main">
       <div class="orb"><span></span></div>
       <div class="hm">
-        <div class="eyebrow">自動制作</div>
-        <b>稼働中</b>
-        <i>競合の分析から台本・品質チェックまで、今日も自動で進んでいます</i>
+        <div class="eyebrow">今月の売上</div>
+        <b class="yen">¥3,284,560</b>
+        <i><span class="up">前月比 +18.4%</span>　<span class="plus">+¥19,800</span> 最新の決済</i>
       </div>
     </div>
     <div class="pipe card">
@@ -315,7 +319,8 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opa
     <div class="sec">
       <div class="sec-h"><h2>LIVEログ</h2><span>自動更新</span></div>
       <div class="card logs">
-        <div class="lg new"><span>09:12</span><b>競合分析</b><i>急上昇の恋愛タロットを検出しました</i></div>
+        <div class="lg new"><span>09:40</span><b>決済通知</b><i>決済完了 <em class="amt">+¥19,800</em></i></div>
+        <div class="lg"><span>09:12</span><b>競合分析</b><i>急上昇の恋愛タロットを検出しました</i></div>
         <div class="lg"><span>08:40</span><b>品質チェック</b><i>台本が合格しました</i></div>
         <div class="lg"><span>08:05</span><b>公開準備</b><i>テロップ見出しを作成しました</i></div>
         <div class="lg"><span>昨日</span><b>企画提案</b><i>新しい企画を3案作成しました</i></div>
