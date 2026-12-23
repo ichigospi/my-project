@@ -50,7 +50,6 @@ export const QC_BLACKLIST: BlacklistRule[] = [
   { pattern: /おめでとう.{0,4}が届(き|く)/, level: "fail", reason: "遠回しな訴求（おめでとうが届く）。理想の未来を直接の言葉で言い切る", fix: "「頑張りが報われて、奇跡がどんどん流れ込んでくる」のように直接言う" },
   { pattern: /(あなた|相手|向こう|人|我慢する|言われた|黙らせてきた人|苦しめてきた人)の?側(で|に|は|の|が|へ|も)/, level: "warn", label: "〜側（相手の側で／我慢する側）", reason: "「〜側」は禁止語（耳で聞くと意味が取りにくい）", fix: "「相手のほうで」「我慢してきたあなた」のように、側を使わずに言う" },
   { pattern: /(全体|皆さん|みなさん|たくさんの方|多くの方)(に)?向け(の|た)(リーディング|鑑定|動画|カード)|皆さん全員に向けて/, label: "全体向けのリーディング／皆さん向け", level: "fail", reason: "「あなた一人へのメッセージ」という前提を崩している", fix: "「この一度のリーディングでは視きれない」「あなたの場合は」の言い方にする" },
-  { pattern: /(復縁を願っている|片思い|音信不通|特定のお相手が浮かばない|出会いを探している)[^。]{0,12}方(も|は|なら|の場合)/, label: "〜の方も／〜の方なら（視聴者の場合分け）", level: "fail", reason: "視聴者を場合分けして呼びかけている（個人向けの前提が崩れる）", fix: "場合分けをせず「あなた」一人に向けて言う。ターゲットは企画で1つに決める" },
   { pattern: /(特典|プレゼント|ヒーリング(音源|ミュージック|music)|壁紙|守護画像)[^。]{0,20}(ご用意|お渡し|プレゼント|差し上げ|お送り)/, label: "お守りアート以外のLINE特典", level: "fail", reason: "公式LINEの特典は守護天使のお守りアートだけ。他の特典（ヒーリング音源・壁紙・守護画像 等）は使わない", fix: "特典はお守りアートに統一し、無料の霊視鑑定の前に紹介する" },
   { pattern: /保証できるわけでは|あくまで(イメージ|目安|参考)です|(本人|彼|彼女|相手)(自身)?の(言葉|行動)から確かめ|特定できません|断定はできません|占いで(は)?(断定|保証)/, label: "占い師の自己否定（AIの免責文）", level: "fail", reason: "読みを自分で打ち消す免責文は世界観を壊す（AIの注意書きが混入している）", fix: "言い切る。ぼかすなら「〜と視えています」「早い人は◯日後」の形で、否定の形にしない" },
   { pattern: /受け取る側/, level: "fail", reason: "目的語のない「受け取る側」は一瞬で意味が取れない", fix: "何を受け取るのかを言う（奇跡を／臨時収入を／連絡を）" },
@@ -700,6 +699,27 @@ export function scanDeviceCta(script: string): QualityCheckItem[] {
 }
 
 // 終盤の重CTAの順番: お守りアート（LINE登録特典。役割＝今日視えた流れを維持・固定する）→ 無料の霊視鑑定（役割＝あなたの場合の時期と手段）
+// 恋愛の間口: 場合分けの呼び分けは3層（復縁／不倫・訳あり／ハードルのある恋）まで。4層以上の列挙と他ジャンルへの横断は列挙
+const LAYER_GROUPS: { name: string; re: RegExp }[] = [
+  { name: "復縁", re: /復縁|元彼|元カノ|別れた(相手|人)|戻ってくる人|疎遠/ },
+  { name: "不倫・訳あり", re: /不倫|既婚|家庭(の|が)ある|奥さん|旦那さん|会える時間が限られ|訳あり/ },
+  { name: "ハードルのある恋", re: /片思い|職場|同僚|上司|まだ距離がある|遠距離|年の差|顔を合わせるだけ/ },
+  { name: "出会い", re: /新しい出会い|出会いを探し|特定のお相手が浮かばない|まだ出会っていない/ },
+  { name: "仕事", re: /採用|面接|案件|契約|取引先|転職/ },
+  { name: "住居・お金", re: /物件|審査|当選|臨時収入|入金/ },
+];
+export function scanAudienceLayers(script: string): QualityCheckItem[] {
+  const t = script.replace(/\s+/g, "");
+  // 場合分けの形（〜なら／〜の人は／〜の方は／〜の場合）を含む文だけを見る
+  const sentences = t.split(/(?<=[。！？])/).filter((s) => /(なら|の人(は|も|には)|の方(は|も|なら|の場合)|の場合|でも、)/.test(s));
+  const found = new Set<string>();
+  for (const s of sentences) for (const g of LAYER_GROUPS) if (g.re.test(s)) found.add(g.name);
+  const cross = [...found].filter((n) => n === "仕事" || n === "住居・お金");
+  if (cross.length) return [{ name: `場合分けが他ジャンルに横断（${cross.join("・")}）`, status: "fail", comment: "恋愛の企画で、仕事や住居・お金の連絡まで場合分けしています。ジャンルの中の層だけを拾う決まりです", suggestion: "恋愛の3層（復縁／不倫・訳あり／ハードルのある恋）の呼び分けに絞る" }];
+  if (found.size >= 4) return [{ name: `場合分けの列挙（${found.size}層）`, status: "fail", comment: `${[...found].join("・")} と4層以上を並べています。列挙になると誰の話でもなくなります`, suggestion: "恋愛は3層（復縁／不倫・訳あり／ハードルのある恋）まで。呼び分けは短く1〜2回" }];
+  return [];
+}
+
 export function scanOmamoriOrder(script: string): QualityCheckItem[] {
   const t = script.replace(/\s+/g, "");
   if (!/無料の霊視鑑定|無料鑑定/.test(t)) return [];
@@ -1357,6 +1377,7 @@ export function runMechanicalChecks(script: string, approvedScripts?: string[], 
     ...scanBreakStockPhrases(script),
     ...scanDeviceCta(script),
     ...scanOmamoriOrder(script),
+    ...scanAudienceLayers(script),
     ...soften(scanJustificationRepeat(script, approvedScripts || [])),
     ...scanExcludedCards(script),
     ...scanNudityWords(script),
