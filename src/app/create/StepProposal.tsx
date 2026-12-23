@@ -11,13 +11,13 @@ import { formatNumber } from "@/lib/mock-data";
 import { buildInjectedRules, formatRulesForPrompt } from "@/lib/rules-injector";
 import { getPresetFor, getProjects, isCardPlanFilled } from "@/lib/project-store";
 import { skeletonInsertInstruction, skeletonContentInstruction, skeletonContentBatchInstruction, type CardAddition, type ContentAddition } from "@/lib/card-additions";
-import { extractDrawnCards, syncDrawSpecToCards, tarotCardImageUrl, CARD_NAMES } from "@/lib/tarot-draw";
+import { extractDrawnCards, syncDrawSpecToCards, tarotCardImageUrl, CARD_NAMES, bankItemsWithSourceNotes } from "@/lib/tarot-draw";
 import { migratePlanToNewFlow } from "@/lib/plan-migrate";
 import { getPatterns, buildSelectedPatternsBlock, updatePattern, removePattern, PATTERN_CATEGORIES, type PatternItem } from "@/lib/pattern-store";
 import { pushSharedSettings } from "@/lib/shared-sync";
 import { cardPlanText, wallBounceMessage } from "@/lib/wallbounce";
 import StealPlanPanel from "./StealPlanPanel";
-import type { StealPlan } from "@/lib/steal-plan";
+import { promoteCandidate, type StealPlan } from "@/lib/steal-plan";
 import type { ScriptProject, RuleProposal, SuggestionDraft, CardPlan, CardSlot, DrawnTechnique } from "@/lib/project-store";
 import type { ScriptAnalysis, ScriptEssence } from "@/lib/script-analysis-store";
 import { essenceBlocksInOrder, mustKeepInOrder } from "@/lib/script-analysis-store";
@@ -558,7 +558,7 @@ export default function StepProposal({ project, onUpdate, onNavigate }: { projec
   // --- 盗むポイント（上位互換設計）: 元台本をうちの基本ルール・直近の合格台本と読み比べ、この元台本ならではの上手さを3層で抜く ---
   const [stealBusy, setStealBusy] = useState(false);
   const [stealError, setStealError] = useState("");
-  const generateStealPlan = async (force = false) => {
+  const generateStealPlan = async (force = false, opts?: { mustInclude?: string; previousMiss?: string }) => {
     if (!mainAnalysis?.transcript) return;
     if (project.stealPlan && !force && project.stealPlan.sourceAnalysisId === mainAnalysis.id) return;
     const aiApiKey = getApiKey("ai_api_key");
@@ -582,6 +582,11 @@ export default function StepProposal({ project, onUpdate, onNavigate }: { projec
           cardCount: project.cardPlan?.slots?.length || 7,
           cardSlots: (project.cardPlan?.slots || []).map((sl) => ({ role: sl.role, title: sl.title, card: sl.card ? { name: sl.card.name, orientation: sl.card.orientation } : null })),
           recentScripts, baseline,
+          // 最近、元台本から登録した型（その元台本の上手さとして扱ってよい材料）
+          registeredFromThis: bankItemsWithSourceNotes(),
+          // オーナーの「必ず拾う」指定と、前回抜けていた点
+          mustInclude: opts?.mustInclude ?? project.stealPlan?.mustInclude ?? undefined,
+          previousMiss: opts?.previousMiss,
           aiApiKey, aiModel: getAiModel("check"),
         }),
       });
@@ -1203,8 +1208,9 @@ ${p.content}`;
               {isTarot && mainAnalysis?.transcript && (
                 <StealPlanPanel plan={project.stealPlan && project.stealPlan.sourceAnalysisId === mainAnalysis.id ? project.stealPlan : null}
                   sourceTitle={mainAnalysis.videoTitle} busy={stealBusy} error={stealError} canGenerate={!!mainAnalysis.essence} isOwner
-                  onGenerate={(force) => generateStealPlan(force)} onApprove={approveStealPlan}
-                  onChange={(p) => { onUpdate({ ...project, stealPlan: p }); pushSharedSettings(); }} />
+                  onGenerate={(force, opts) => generateStealPlan(force, opts)} onApprove={approveStealPlan}
+                  onChange={(p) => { onUpdate({ ...project, stealPlan: p }); pushSharedSettings(); }}
+                  onPromote={(idx) => { if (!project.stealPlan) return; onUpdate({ ...project, stealPlan: promoteCandidate(project.stealPlan, idx) }); pushSharedSettings(); }} />
               )}
               {/* Step 1: カード設計表 */}
               <div className={`rounded-2xl border-2 p-5 shadow-sm ${step1Done ? "border-sky-300 bg-sky-50" : "border-sky-400 bg-sky-50"}`}>

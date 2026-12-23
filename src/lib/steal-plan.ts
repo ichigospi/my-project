@@ -44,6 +44,18 @@ export interface StealFlowRow {
   curve: CurveKind;  // この区間の役割
 }
 
+// 1段目で挙がった候補すべて（落としたものも残す。オーナーが「上手さに上げる」で復活できる）
+export interface StealCandidate {
+  title: string;            // 候補の見出し（文で）
+  layer: string;            // 文章／構成／つながり
+  impact: number;           // 効き目 0〜9（維持・熱量・流入 各0〜3の合計）
+  kept: boolean;            // 上手さに残したか
+  reason: string;           // 残した／落とした理由
+  baselineQuote: string;    // 落とした場合: うちの基準のどの行がこれを既にやっているか（引用。無ければ空＝落とせない）
+  effect: string;           // 見ている人の中で起きること（短く）
+  action: string;           // 今回どう使うか（短く）
+}
+
 export interface StealPlan {
   sourceAnalysisId: string;
   sourceTitle: string;
@@ -59,6 +71,8 @@ export interface StealPlan {
   skipped: string[];     // いつもの基本ルールなので載せていないもの
   weak: string[];        // 元台本の弱い部分（真似しない）
   flow: StealFlowRow[];
+  candidates: StealCandidate[];  // 検討した候補（落としたものも）。強い候補を黙って落とさないための見える化
+  mustInclude?: string;          // オーナーが先に指定した「必ず拾う上手さ」「抜けていた点」（再抽出に渡す）
   createdAt: string;
   approvedAt?: string;
   approvedBy?: string;
@@ -116,9 +130,19 @@ export function normalizeStealPlan(raw: Record<string, unknown>, meta: { sourceA
       curve: kindOf(o.curve),
     };
   }).filter((f) => f.segment && f.text) : [];
+  const candidates: StealCandidate[] = Array.isArray(raw.candidates) ? (raw.candidates as unknown[]).filter((c) => c && typeof c === "object").slice(0, 16).map((c) => {
+    const o = c as Record<string, unknown>;
+    return {
+      title: str(o.title).slice(0, 80), layer: str(o.layer).slice(0, 10) || "文章",
+      impact: Math.max(0, Math.min(9, Math.round(Number(o.impact) || 0))),
+      kept: o.kept === true, reason: str(o.reason).slice(0, 160), baselineQuote: str(o.baselineQuote).slice(0, 160),
+      effect: str(o.effect).slice(0, 200), action: str(o.action).slice(0, 200),
+    };
+  }).filter((c) => c.title) : [];
   return {
     sourceAnalysisId: meta.sourceAnalysisId,
     sourceTitle: meta.sourceTitle,
+    candidates,
     curves: { source: points(curves.source), ours: points(curves.ours), plan: points(curves.plan), reading: str(curves.reading).slice(0, 500) },
     links,
     strengths,
@@ -128,6 +152,14 @@ export function normalizeStealPlan(raw: Record<string, unknown>, meta: { sourceA
     flow,
     createdAt: new Date().toISOString(),
   };
+}
+
+// 落とした候補を「上手さ」に上げる（オーナー操作）。承認は取り消す
+export function promoteCandidate(plan: StealPlan, idx: number): StealPlan {
+  const c = plan.candidates[idx];
+  if (!c || plan.strengths.length >= 6) return plan;
+  const s: StealStrength = { n: plan.strengths.length + 1, layer: c.layer || "上手さ", title: c.title, kind: "new", quote: "", effect: c.effect || c.reason, linked: "", action: c.action || "（今回どう使うかを補足欄に書いてください）" };
+  return { ...plan, strengths: [...plan.strengths, s], candidates: plan.candidates.map((x, i) => (i === idx ? { ...x, kept: true, reason: "オーナーが上手さに上げた" } : x)), approvedAt: undefined };
 }
 
 // 骨組み・台本生成・品質チェックに渡す文面。

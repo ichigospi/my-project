@@ -1301,6 +1301,13 @@ export interface ScriptBank {
   items: string[];
 }
 
+// 「元ネタ: …」の注記がある型（最近、特定の元台本から登録したもの）。盗むポイントの抽出で「その元台本の上手さとして扱ってよい」材料に渡す
+export function bankItemsWithSourceNotes(): string[] {
+  const out: string[] = [];
+  for (const b of getScriptBanks()) for (const it of b.items) if (/元ネタ:/.test(it)) out.push(`${b.label}: ${it.replace(/\s+/g, " ").slice(0, 160)}`);
+  return out;
+}
+
 export function getScriptBanks(): ScriptBank[] {
   return [
     { id: "selection", label: "選民の追加演出", category: "選民とアイデンティティ", draw: "毎回1つ抽選", auto: true, items: SELECTION_HOOKS },
