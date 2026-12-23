@@ -6,6 +6,7 @@ import HighlightText from "@/components/HighlightText";
 import { getApiKey } from "@/lib/channel-store";
 import { getAiModel } from "@/lib/ai-model";
 import { getProfileByChannel, getAnalyses } from "@/lib/script-analysis-store";
+import { extractCtaExamples } from "@/lib/cta-examples";
 import { pullSharedSettings } from "@/lib/shared-sync";
 import { getPresetFor, getPerformanceRecordsByChannel, getProjects, TAROT_MIN_CHARS, TAROT_HARD_MAX, clampTargetChars } from "@/lib/project-store";
 import { getWinningPatternsByChannel } from "@/lib/winning-patterns-store";
@@ -418,6 +419,7 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
           channelProfile: getProfileByChannel(project.channelId || ""),
           essence: main?.essence ?? null, patterns, styleSamples, targetChars,
           stealPlan: project.stealPlan?.approvedAt ? project.stealPlan : null,
+          ctaExamples: extractCtaExamples(getAnalyses(), { limit: 8 }),
           instruction: preset?.prompt || "",
           aiApiKey, aiModel: getAiModel("generate"),
         }),
@@ -830,6 +832,8 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
         })(),
         // 盗むポイント（承認済みの上位互換設計）: 各項目の反映・感情の曲線・余白の回収を M. で判定
         stealPlan: project.stealPlan?.approvedAt ? project.stealPlan : null,
+        // グッドボタン・登録の意味づけの実例（出どころの判定用）
+        ctaExamples: extractCtaExamples(getAnalyses(), { limit: 8 }),
         // 同チャンネルで「合格した」直近2本（繰り返し表現の連続判定・同一文検出用。取り下げ・不合格は数えない）
         recentScripts: getProjects()
           .filter((p) => p.id !== project.id && p.channelId === project.channelId && p.scriptReviewStatus === "approved" && (p.reviewedScript || p.submittedScript || p.generatedScript))

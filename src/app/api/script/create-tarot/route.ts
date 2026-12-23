@@ -11,6 +11,7 @@ import { runConsistencyPass } from "@/lib/consistency";
 import { loadCustomBans } from "@/lib/custom-bans";
 import type { CardPlan } from "@/lib/project-store";
 import { formatStealPlanForPrompt, type StealPlan } from "@/lib/steal-plan";
+import { formatCtaExamplesForPrompt, type CtaExample } from "@/lib/cta-examples";
 
 // タロット台本の生成（新方式）: 分割せず1回で書く。
 // 渡すのは「ブリーフ（背骨・カード設計表・骨組み・使う型と場所・継承する訴求の要点）」「語り手（人格と文体サンプル）」「短い規範」「禁止表現」だけ。
@@ -105,6 +106,7 @@ ${listText}`);
     const essenceText = essence ? formatEssenceForPrompt(essence, "元ネタ") : "";
     const stealPlan = body.stealPlan && typeof body.stealPlan === "object" && Array.isArray(body.stealPlan.strengths) ? (body.stealPlan as StealPlan) : null;
     const stealText = stealPlan ? formatStealPlanForPrompt(stealPlan, { compact: true }) : "";
+    const ctaExamplesText = Array.isArray(body.ctaExamples) ? formatCtaExamplesForPrompt(body.ctaExamples as CtaExample[]) : "";
     const patternsText = patterns.length ? `【登録パターン（狙いを満たす。文面は自分で作る）】\n${patterns.map((p) => `- [${p.category || "パターン"}] ${p.title}: ${p.content.replace(/\s+/g, " ").slice(0, 300)}`).join("\n")}` : "";
     const narratorText = profile ? `【語り手】
 チャンネル: ${profile.channelName || "未設定"}／コンセプト: ${profile.concept || "未設定"}
@@ -135,7 +137,7 @@ ${skeletonForGeneration(skeleton)}
 
 ${targetsText ? `${targetsText}\n` : ""}${techniqueBrief ? `${techniqueBrief}\n` : ""}
 ${stealText ? `${stealText}\n- 骨組みの「盗む#n」「余白」「｜上げる／揺らす／緩める」の注記どおりに書く。揺らす段落の直後は安心に戻す。本編で残した余白だけを終盤の未知数にする\n` : ""}${essenceText ? `【継承する訴求の要点（元ネタの濃さの基準。内容と構図を引き継ぎ、言い回し・数字・固有名詞は自分で作る）】\n${essenceText.slice(0, 4000)}\n` : ""}
-${patternsText ? `${patternsText}\n` : ""}
+${patternsText ? `${patternsText}\n` : ""}${ctaExamplesText ? `${ctaExamplesText}\n` : ""}
 ${narratorText}
 ${samplesText}
 
