@@ -417,6 +417,7 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
           skeleton: project.structureProposal.concept, cardPlan: project.cardPlan,
           channelProfile: getProfileByChannel(project.channelId || ""),
           essence: main?.essence ?? null, patterns, styleSamples, targetChars,
+          stealPlan: project.stealPlan?.approvedAt ? project.stealPlan : null,
           instruction: preset?.prompt || "",
           aiApiKey, aiModel: getAiModel("generate"),
         }),
@@ -827,6 +828,8 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
             || referenceAnalyses.slice().sort((a, b) => (b.views || 0) - (a.views || 0))[0];
           return main?.essence ?? null;
         })(),
+        // 盗むポイント（承認済みの上位互換設計）: 各項目の反映・感情の曲線・余白の回収を M. で判定
+        stealPlan: project.stealPlan?.approvedAt ? project.stealPlan : null,
         // 同チャンネルで「合格した」直近2本（繰り返し表現の連続判定・同一文検出用。取り下げ・不合格は数えない）
         recentScripts: getProjects()
           .filter((p) => p.id !== project.id && p.channelId === project.channelId && p.scriptReviewStatus === "approved" && (p.reviewedScript || p.submittedScript || p.generatedScript))

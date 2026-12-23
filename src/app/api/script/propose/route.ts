@@ -7,6 +7,7 @@ import { buildTarotDrawBlock, TAROT_IMAGERY_TECHNIQUES, syncDrawSpecToCards } fr
 import { formatCardPlanForPrompt, formatCardPlanAsAbstract, isCardPlanFilled, type CardPlan } from "@/lib/project-store";
 import { referenceModeBlock } from "@/lib/structure-mode";
 import { reallocateSkeletonChars } from "@/lib/skeleton-chars";
+import { formatStealPlanForPrompt, type StealPlan } from "@/lib/steal-plan";
 
 // 骨組み出力は最大16Kトークンと長く生成に時間がかかるため、関数の実行上限を延長する
 export const maxDuration = 300;
@@ -107,6 +108,15 @@ CTA: ${a.analysisResult?.ctas?.join(" / ")}
     ? cardPlan.slots.map((sl, i) => ({ name: sl.card!.name, orientation: sl.card!.orientation, slot: i + 1 }))
     : [];
   const drawBlock: string = planCards.length >= 3 ? (syncDrawSpecToCards(rawDrawBlock, planCards) || rawDrawBlock) : rawDrawBlock;
+  // 盗むポイント（ライター承認済みの上位互換設計）。基本構成の型より優先。禁止事項・導線・世界観・カードの読みは据え置き
+  const stealPlan: StealPlan | null = body.stealPlan && typeof body.stealPlan === "object" && Array.isArray(body.stealPlan.strengths) ? (body.stealPlan as StealPlan) : null;
+  const stealText = stealPlan ? formatStealPlanForPrompt(stealPlan) : "";
+  const stealSkeletonRules = stealText ? `${stealText}
+- 【骨組みへの反映（必達）】各セクションの見出しの末尾に「｜上げる／揺らす／緩める／参加」のどれかを付け、上の「今回の区間ごとの役割」と一致させる。
+  上の「上手さ」を使うセクションには「> 🎯 盗む#番号: どう実現するか（言い回しは新作）」の行を必ず書く。番号が1つも出てこない骨組みは失格。
+  「揺らす」のセクションの直後のセクションに「安心に戻す」内容を必ず置く。
+  無料鑑定の未知数は、本編のどのセクションで余白を残すかを「> 🔒 余白: …」の行で明記し、終盤の未知数はそれと同じ内容にする。
+` : "";
 
   let prompt: string;
   if (!isRevision && style === "tarot" && phase === "abstract") {
@@ -141,7 +151,10 @@ ${worldviewPromptBlock()}
 ${drawBlock}
 
 ${cardPlanText}
-
+${stealText ? `
+${stealText}
+- 抽象ロジックの「流れ」には、上の上手さの番号（盗む#n）と、その区間の役割（上げる／揺らす／緩める／参加）を書き添えること
+` : ""}
 ${analysisTexts}
 ${profileText}
 ${structureMode === "reference" ? referenceModeBlock(style) : ""}
@@ -190,7 +203,7 @@ ${worldviewPromptBlock()}
 
 以下の参考動画の分析を基に、元ネタを超える「上位互換」の台本骨組みを設計してください。
 これは元ネタの設計図をそのまま使い、中身の訴求だけを一段強くするための骨組みです。
-
+${stealSkeletonRules}
 【鉄則】
 - 構成は元ネタを完全にトレースする: セクションの順番・役割・尺配分をそのまま踏襲し、勝手に組み替えない
 - トレースの基本イメージ: 「別の話に差し替える」のではなく「同じ効果・同じ役割を持つ訴求や例えを、別の言い方で言い直す」。各セクションの訴求の中身・狙う感情・例えの構図は元ネタのまま維持し、言い回しだけを自チャンネルの言葉にする設計を書くこと

@@ -16,6 +16,8 @@ import { migratePlanToNewFlow } from "@/lib/plan-migrate";
 import { getPatterns, buildSelectedPatternsBlock, updatePattern, removePattern, PATTERN_CATEGORIES, type PatternItem } from "@/lib/pattern-store";
 import { pushSharedSettings } from "@/lib/shared-sync";
 import { cardPlanText, wallBounceMessage } from "@/lib/wallbounce";
+import StealPlanPanel from "./StealPlanPanel";
+import type { StealPlan } from "@/lib/steal-plan";
 import type { ScriptProject, RuleProposal, SuggestionDraft, CardPlan, CardSlot, DrawnTechnique } from "@/lib/project-store";
 import type { ScriptAnalysis, ScriptEssence } from "@/lib/script-analysis-store";
 import { essenceBlocksInOrder, mustKeepInOrder } from "@/lib/script-analysis-store";
@@ -553,6 +555,52 @@ export default function StepProposal({ project, onUpdate, onNavigate }: { projec
     }
   };
 
+  // --- 盗むポイント（上位互換設計）: 元台本をうちの基本ルール・直近の合格台本と読み比べ、この元台本ならではの上手さを3層で抜く ---
+  const [stealBusy, setStealBusy] = useState(false);
+  const [stealError, setStealError] = useState("");
+  const generateStealPlan = async (force = false) => {
+    if (!mainAnalysis?.transcript) return;
+    if (project.stealPlan && !force && project.stealPlan.sourceAnalysisId === mainAnalysis.id) return;
+    const aiApiKey = getApiKey("ai_api_key");
+    if (!aiApiKey) { setStealError("AI APIキーを設定してください"); return; }
+    setStealBusy(true); setStealError("");
+    try {
+      // うちの基準: 基本ルールのうち必須・必達の行だけ（長文の全部は渡さない）
+      const rulesFull = formatRulesForPrompt(buildInjectedRules(project.genre as Genre, project.style as Style, project.channelId));
+      const baseline = rulesFull.split("\n").filter((ln) => /必須|必達|禁止|固定/.test(ln)).join("\n").slice(0, 12000);
+      // うちの直近の合格台本（同チャンネル・2本）
+      const recentScripts = getProjects()
+        .filter((p) => p.id !== project.id && p.channelId === project.channelId && p.scriptReviewStatus === "approved" && (p.reviewedScript || p.submittedScript || p.generatedScript))
+        .sort((a, b) => (b.approvedAt || b.updatedAt || "").localeCompare(a.approvedAt || a.updatedAt || ""))
+        .slice(0, 2)
+        .map((p) => (p.reviewedScript || p.submittedScript || p.generatedScript || "").slice(0, 9000));
+      const res = await fetch("/api/script/steal-plan", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          transcript: mainAnalysis.transcript, videoTitle: mainAnalysis.videoTitle, analysisId: mainAnalysis.id,
+          topic: project.title, genre: project.genre,
+          cardCount: project.cardPlan?.slots?.length || 7,
+          cardSlots: (project.cardPlan?.slots || []).map((sl) => ({ role: sl.role, title: sl.title, card: sl.card ? { name: sl.card.name, orientation: sl.card.orientation } : null })),
+          recentScripts, baseline,
+          aiApiKey, aiModel: getAiModel("check"),
+        }),
+      });
+      const d = await res.json();
+      if (d.error) { setStealError(d.error); return; }
+      const plan = d.plan as StealPlan;
+      onUpdate({ ...project, stealPlan: { ...plan, ...(project.stealPlan?.ownerNote ? { ownerNote: project.stealPlan.ownerNote } : {}) } });
+      pushSharedSettings();
+    } catch (e) { setStealError(e instanceof Error ? e.message : "盗むポイントの抽出に失敗しました"); }
+    finally { setStealBusy(false); }
+  };
+  const approveStealPlan = () => {
+    if (!project.stealPlan) return;
+    onUpdate({ ...project, stealPlan: { ...project.stealPlan, approvedAt: new Date().toISOString(), approvedBy: project.assigneeName || undefined } });
+    pushSharedSettings();
+  };
+  // OKゲート: 盗むポイントが作られている企画は、OKを押すまで骨組みを作れない（作られていない既存企画・テンプレ構成はそのまま進める）
+  const stealGate = !!project.stealPlan && !project.stealPlan.approvedAt;
+
   // --- カード設計表（コア5枚＋元ネタ固有の追加カード。枚数・順番・役割の基準） ---
   const [planBusy, setPlanBusy] = useState(false);
   // 壁打ち用コピーの「コピーしました」表示
@@ -637,6 +685,14 @@ export default function StepProposal({ project, onUpdate, onNavigate }: { projec
     extractEssence(mainAnalysis);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mainAnalysis?.id, mainAnalysis?.essence]);
+  // 盗むポイントは、タロットで本質が出ていて、まだ骨組みを作っていない企画だけ自動で作る（既存企画は「盗むポイントを出す」で手動）
+  useEffect(() => {
+    if (project.style !== "tarot" || !mainAnalysis?.transcript || !mainAnalysis.essence || stealBusy) return;
+    if (project.stealPlan && project.stealPlan.sourceAnalysisId === mainAnalysis.id) return;
+    if (project.structureProposal?.concept) return;
+    generateStealPlan(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mainAnalysis?.id, mainAnalysis?.essence, project.style]);
 
   // 骨組み生成の実体（構成モード確定後に呼ぶ）
   // タロットは2段階: 抽象ロジック（カードリーディング設計）→ 確認・編集 → 具体展開
@@ -672,6 +728,7 @@ export default function StepProposal({ project, onUpdate, onNavigate }: { projec
           userPrompt: [promptText, opts?.extraPrompt].filter(Boolean).join("\n") || undefined,
           currentSkeleton: skeleton || undefined,
           rulesText,
+          stealPlan: project.stealPlan?.approvedAt ? project.stealPlan : undefined,
         }),
       });
       const data = await res.json();
@@ -1142,6 +1199,13 @@ ${p.content}`;
           {isTarot && (
             <>
               <Connector />
+              {/* 盗むポイント（上位互換設計）: 元台本ならではの上手さ → 今回の流れ。OKを押すまで骨組みは作れない */}
+              {isTarot && mainAnalysis?.transcript && (
+                <StealPlanPanel plan={project.stealPlan && project.stealPlan.sourceAnalysisId === mainAnalysis.id ? project.stealPlan : null}
+                  sourceTitle={mainAnalysis.videoTitle} busy={stealBusy} error={stealError} canGenerate={!!mainAnalysis.essence} isOwner
+                  onGenerate={(force) => generateStealPlan(force)} onApprove={approveStealPlan}
+                  onChange={(p) => { onUpdate({ ...project, stealPlan: p }); pushSharedSettings(); }} />
+              )}
               {/* Step 1: カード設計表 */}
               <div className={`rounded-2xl border-2 p-5 shadow-sm ${step1Done ? "border-sky-300 bg-sky-50" : "border-sky-400 bg-sky-50"}`}>
                 <StepHeader n={1} title="カード設計表を作る" desc="何枚引くか・順番・各カードの役割を決めます。コア5枚は固定。元ネタにあって、いつものテンプレに無いものを追加カードの候補として提案します。"
@@ -1403,12 +1467,12 @@ ${p.content}`;
               desc={isTarot ? "カード設計表（カード・伝えること・背骨）を、セクションごとの具体的な骨組みに展開します。ここを確認して、次の「台本出力」に進みます。" : "参考動画の分析を基に、セクションごとの骨組みを作ります。"}
               done={step3Done}
               right={isTarot ? (
-                <button onClick={() => runGenerate(project.structureMode || "template", undefined, { phase: "concrete" })} disabled={generating || !step2Done}
+                <button onClick={() => runGenerate(project.structureMode || "template", undefined, { phase: "concrete" })} disabled={generating || !step2Done || stealGate} title={stealGate ? "先に「盗むポイント」を読んでOKを押してください" : undefined}
                   className="text-base px-4 py-2.5 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 disabled:opacity-40">
                   {generating ? "生成中..." : step3Done ? "▶ 設計表から作り直す" : "▶ 設計表から骨組みを作る"}
                 </button>
               ) : (
-                <button onClick={handleGenerate} disabled={generating || diffChecking}
+                <button onClick={handleGenerate} disabled={generating || diffChecking || stealGate} title={stealGate ? "先に「盗むポイント」を読んでOKを押してください" : undefined}
                   className="text-base px-4 py-2.5 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 disabled:opacity-40">
                   {diffChecking ? "元ネタの構成をチェック中..." : generating ? "生成中..." : step3Done ? "再生成" : "骨組みを生成"}
                 </button>
@@ -1426,6 +1490,7 @@ ${p.content}`;
               </div>
             )}
             {isTarot && !step2Done && <p className="text-base text-gray-600">先に Step 1 でカードを引き、「伝えることをAIで埋める」を済ませてください（設計表がそのまま骨組みの元になります）。</p>}
+            {stealGate && <p className="text-base text-violet-800 font-medium">上の「盗むポイント」を読んで「OK、この設計で作る」を押すと、骨組みを作れます。</p>}
             {applyingFix && (
               <div className="mb-3 flex items-center gap-2 text-sm font-medium text-accent">
                 <div className="w-4 h-4 border-2 border-accent border-t-transparent rounded-full animate-spin" />
