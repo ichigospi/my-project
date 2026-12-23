@@ -17,7 +17,11 @@ function Curve({ lines, labels, kinds, onEdit }: {
   const W = 830, L = 30, R = 800, T = 15, H = 115;
   const step = (R - L) / (n - 1);
   const x = (i: number) => L + step * i;
-  const y = (v: number) => T + ((100 - Math.max(0, Math.min(100, v))) / 100) * H;
+  // 縦軸は描く線の最小〜最大に合わせる（少し余白）。AIの値が50〜80に寄っていても起伏が見えるようにする
+  const all = lines.flatMap((ln) => ln.vals);
+  const lo = Math.max(0, Math.min(...all) - 6), hi = Math.min(100, Math.max(...all) + 4);
+  const span = Math.max(20, hi - lo);
+  const y = (v: number) => T + ((hi - Math.max(lo, Math.min(hi, v))) / span) * H;
   const pts = (vals: number[]) => vals.map((v, i) => `${x(i)},${y(v).toFixed(1)}`).join(" ");
   return (
     <svg viewBox={`0 0 ${W} 178`} className="w-full block">
@@ -50,21 +54,26 @@ function Marked({ text }: { text: string }) {
   return <>{parts.map((p, i) => p.startsWith("【") ? <mark key={i} className="bg-transparent px-0.5" style={{ backgroundImage: "linear-gradient(transparent 60%, #fde68a 60%)" }}>{p.slice(1, -1)}</mark> : <span key={i}>{p}</span>)}</>;
 }
 
-export default function StealPlanPanel({ plan, sourceTitle, busy, error, canGenerate, isOwner, onGenerate, onApprove, onChange }: {
+export default function StealPlanPanel({ plan, sourceTitle, busy, error, canGenerate, isOwner, onGenerate, onApprove, onChange, onPromote }: {
   plan: StealPlan | null | undefined;
   sourceTitle: string;
   busy: boolean;
   error: string;
   canGenerate: boolean;
   isOwner: boolean;
-  onGenerate: (force: boolean) => void;
+  onGenerate: (force: boolean, opts?: { mustInclude?: string; previousMiss?: string }) => void;
   onApprove: () => void;
   onChange: (p: StealPlan) => void;
+  onPromote: (idx: number) => void;
 }) {
   const [open, setOpen] = useState(true);
   const [editCurve, setEditCurve] = useState(false);
   const [noteDraft, setNoteDraft] = useState(plan?.ownerNote || "");
+  const [mustDraft, setMustDraft] = useState(plan?.mustInclude || "");
+  const [missDraft, setMissDraft] = useState("");
+  const [showCands, setShowCands] = useState(false);
   const approved = !!plan?.approvedAt;
+  const dropped = (plan?.candidates || []).map((c, i) => ({ c, i })).filter(({ c }) => !c.kept);
 
   const setPlanPoint = (i: number, patch: Partial<CurvePoint>) => {
     if (!plan) return;
@@ -93,7 +102,18 @@ export default function StealPlanPanel({ plan, sourceTitle, busy, error, canGene
         </div>
       </div>
       {error && <p className="text-sm text-red-600 mb-2">{error}</p>}
-      {!plan && !busy && <p className="text-sm text-violet-900/70">元台本「{sourceTitle}」を、うちの基本ルールと直近の合格台本と読み比べて、この動画だから伸びた部分だけを抜き出します。</p>}
+      {!plan && !busy && (
+        <div className="space-y-2">
+          <p className="text-sm text-violet-900/70">元台本「{sourceTitle}」を、うちの基本ルールと直近の合格台本と読み比べて、この動画だから伸びた部分だけを抜き出します。</p>
+          {isOwner && (
+            <div className="rounded-xl border border-violet-200 bg-white p-3">
+              <p className="text-xs font-bold text-gray-700 mb-1">先に気づいている上手さがあれば（任意。必ず拾わせます）</p>
+              <textarea value={mustDraft} onChange={(e) => setMustDraft(e.target.value)} rows={2} className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="例: 連絡が来たあとの「いい忙しさ」まで描いて、叶った後の毎日を先に体感させているところ" />
+              <button onClick={() => onGenerate(true, { mustInclude: mustDraft.trim() || undefined })} disabled={!canGenerate} className="mt-2 text-sm px-3 py-1.5 rounded-lg bg-violet-700 text-white font-bold disabled:opacity-50">この指定で盗むポイントを出す</button>
+            </div>
+          )}
+        </div>
+      )}
 
       {plan && open && (
         <div className="space-y-5 mt-3">
@@ -220,6 +240,43 @@ export default function StealPlanPanel({ plan, sourceTitle, busy, error, canGene
                 ))}
               </div>
             </section>
+          )}
+
+          {/* 検討した候補（落としたものも見える化。強い要素が黙って消えないように） */}
+          {plan.candidates.length > 0 && (
+            <section className="rounded-xl border border-gray-200 bg-white p-3">
+              <button onClick={() => setShowCands((v) => !v)} className="text-sm font-bold text-gray-800">
+                {showCands ? "▼" : "▶"} 検討した候補 {plan.candidates.length}件（載せなかった {dropped.length}件を含む）
+              </button>
+              {showCands && (
+                <div className="mt-2 space-y-1.5">
+                  {plan.candidates.map((c, i) => (
+                    <div key={i} className={`flex flex-wrap items-start gap-2 rounded-lg px-3 py-2 text-sm ${c.kept ? "bg-violet-50" : "bg-gray-50"}`}>
+                      <span className={`shrink-0 text-[11px] font-bold px-2 py-0.5 rounded ${c.kept ? "bg-violet-700 text-white" : "bg-gray-300 text-gray-800"}`}>{c.kept ? "載せた" : "落とした"}</span>
+                      <span className="shrink-0 text-[11px] font-bold px-2 py-0.5 rounded bg-white border border-gray-200 text-gray-700">効き目 {c.impact}/9</span>
+                      <span className="shrink-0 text-[11px] text-gray-500 pt-0.5">{c.layer}</span>
+                      <div className="flex-1 min-w-[200px]">
+                        <p className="font-bold text-gray-900">{c.title}</p>
+                        <p className="text-xs text-gray-600">{c.reason}{c.baselineQuote ? `　｜基準: 「${c.baselineQuote}」` : ""}</p>
+                      </div>
+                      {!c.kept && isOwner && plan.strengths.length < 6 && (
+                        <button onClick={() => onPromote(i)} className="shrink-0 text-xs px-2.5 py-1 rounded-lg border border-violet-400 text-violet-800 hover:bg-violet-100">上手さに上げる</button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* 抜けの指摘 → 作り直し */}
+          {isOwner && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3">
+              <p className="text-xs font-bold text-rose-900 mb-1">抜けている上手さ・直してほしい点があれば書いて作り直す（次回は必ず拾います）</p>
+              <textarea value={missDraft} onChange={(e) => setMissDraft(e.target.value)} rows={2} className="w-full border border-rose-200 rounded-lg px-3 py-2 text-sm bg-white" placeholder="例: 「叶った後の未来を先に体感させる（いい忙しさ）」が抜けている。これを1枚目に" />
+              <button onClick={() => { if (!missDraft.trim()) return; onGenerate(true, { previousMiss: missDraft.trim(), mustInclude: [plan.mustInclude, missDraft.trim()].filter(Boolean).join("\n") }); setMissDraft(""); }}
+                disabled={busy || !missDraft.trim()} className="mt-2 text-sm px-3 py-1.5 rounded-lg bg-rose-700 text-white font-bold disabled:opacity-50">この指摘で作り直す</button>
+            </div>
           )}
 
           {/* オーナーの補足 */}
