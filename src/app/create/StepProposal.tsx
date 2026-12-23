@@ -17,6 +17,7 @@ import { getPatterns, buildSelectedPatternsBlock, updatePattern, removePattern, 
 import { pushSharedSettings } from "@/lib/shared-sync";
 import { cardPlanText, wallBounceMessage } from "@/lib/wallbounce";
 import StealPlanPanel from "./StealPlanPanel";
+import { extractCtaExamples } from "@/lib/cta-examples";
 import { promoteCandidate, type StealPlan } from "@/lib/steal-plan";
 import type { ScriptProject, RuleProposal, SuggestionDraft, CardPlan, CardSlot, DrawnTechnique } from "@/lib/project-store";
 import type { ScriptAnalysis, ScriptEssence } from "@/lib/script-analysis-store";
@@ -734,6 +735,8 @@ export default function StepProposal({ project, onUpdate, onNavigate }: { projec
           currentSkeleton: skeleton || undefined,
           rulesText,
           stealPlan: project.stealPlan?.approvedAt ? project.stealPlan : undefined,
+          // グッドボタン・登録の意味づけの実例（分析ライブラリ全体から再生数順）
+          ctaExamples: extractCtaExamples(getAnalyses(), { limit: 8 }),
         }),
       });
       const data = await res.json();

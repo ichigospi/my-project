@@ -64,7 +64,8 @@ export const QC_BLACKLIST: BlacklistRule[] = [
   { pattern: /胸がギュッと高鳴/, level: "warn", reason: "「胸がギュッと高鳴る」は普段の会話で言わない（AIっぽい言い回し）", fix: "「胸が高鳴る」か、場面で言う（「スマホが鳴った瞬間に息が止まる」等）" },
   { pattern: /(キュン|きゅん)と(し|き)ませんか|鳥肌が立ち/, level: "warn", reason: "感情の押しつけ（キュンとしませんか／鳥肌）。理由より先に感情を指定すると無理やり感が出る", fix: "先に理由（その人が何をしてきたか）を言い、感情は視聴者に委ねる" },
   { pattern: /受付中かどうか.{0,8}確認|受付を縮小/, level: "warn", reason: "希少性の言い方が弱い（確認させるCTAは面倒に感じられる）", fix: "「枠が埋まり次第、今回の受付は閉じます。ご希望の方は今のうちに」の筋で、今動く理由にする" },
-  { pattern: /振り返りの習慣|高評価を押すことを.{0,10}習慣/, level: "warn", reason: "高評価の意味づけが「習慣」になっていて理想の未来に結ばれていない", fix: "高評価の意味づけはその動画のテーマ（あの人からの連絡・流れ）に結ぶ" },
+  { pattern: /高評価/, level: "fail", reason: "呼び方は「グッドボタン」。「高評価」はアルゴリズムの話に聞こえる", fix: "「高評価」を「グッドボタン」に言い換える（意味づけは分析済み台本の実例から借りる）" },
+  { pattern: /振り返りの習慣|(高評価|グッドボタン)を押すことを.{0,10}習慣/, level: "warn", reason: "高評価の意味づけが「習慣」になっていて理想の未来に結ばれていない", fix: "高評価の意味づけはその動画のテーマ（あの人からの連絡・流れ）に結ぶ" },
   { pattern: /この仕事(の喜び|をやっていて|をしていて)|仕事の喜び/, level: "warn", reason: "鑑定士が「仕事」と言うと営業に聞こえる", fix: "「この役目」「鑑定士をやっていてよかった」のように言い換える" },
   { pattern: /(向き合う|向き合い直す|手放す|変わる)覚悟(が|を|は)/, level: "fail", reason: "覚悟の対象が難易度の高いもの（本当の覚悟に聞こえて視聴者が離れる）", fix: "「結ばれる覚悟」「溺愛される覚悟」「奇跡を迎える覚悟」のように、覚悟と言いつつ中身がメリットになる言い方に" },
   { pattern: /最幸の未来へと、?一歩を踏み出し/, level: "track", reason: "決め台詞は2〜3本に1本のローテーション（毎回入れると飽きられる）", fix: "今回は別の結びに（例: 「あなたの恋は、まもなく大逆転の時を迎えます。私には、もう視えていますからね」）" },
@@ -526,7 +527,7 @@ export function scanCommentWordConsistency(script: string): QualityCheckItem[] {
 export function scanCtaMeaning(script: string): QualityCheckItem[] {
   const t = script.replace(/\s+/g, "");
   const items: QualityCheckItem[] = [];
-  const re = /高評価|コメント欄|チャンネル登録/g;
+  const re = /高評価|グッドボタン|コメント欄|チャンネル登録/g;
   let m: RegExpExecArray | null;
   const seen = new Set<string>();
   while ((m = re.exec(t)) !== null) {
@@ -555,7 +556,7 @@ export function scanCtaConceptIntro(script: string): QualityCheckItem[] {
   const before = t.slice(0, m.index);
   const missing = CTA_CONCEPTS.filter((c) => sentence.includes(c) && !before.includes(c));
   if (missing.length === 0) return [];
-  return [{ name: `高評価の意味づけに、まだ説明していない言葉（${missing.join("・")}）`, status: "warn",
+  return [{ name: `グッドボタンの意味づけに、まだ説明していない言葉（${missing.join("・")}）`, status: "warn",
     comment: `「${sentence.slice(0, 60)}…」で「${missing[0]}」を前提にしていますが、ここより前の本文で「${missing[0]}」の話をしていません。視聴者には「何のサイン？」となります`,
     suggestion: "CTAで使う概念は、その前の本文（冒頭の言い切り・予告）で一度出してから使う。出していないなら、その動画のテーマ語（あの人からの連絡・流れ）で意味づけし直す" }];
 }

@@ -8,6 +8,7 @@ import { formatCardPlanForPrompt, formatCardPlanAsAbstract, isCardPlanFilled, ty
 import { referenceModeBlock } from "@/lib/structure-mode";
 import { reallocateSkeletonChars } from "@/lib/skeleton-chars";
 import { formatStealPlanForPrompt, type StealPlan } from "@/lib/steal-plan";
+import { formatCtaExamplesForPrompt, type CtaExample } from "@/lib/cta-examples";
 
 // 骨組み出力は最大16Kトークンと長く生成に時間がかかるため、関数の実行上限を延長する
 export const maxDuration = 300;
@@ -111,6 +112,8 @@ CTA: ${a.analysisResult?.ctas?.join(" / ")}
   // 盗むポイント（ライター承認済みの上位互換設計）。基本構成の型より優先。禁止事項・導線・世界観・カードの読みは据え置き
   const stealPlan: StealPlan | null = body.stealPlan && typeof body.stealPlan === "object" && Array.isArray(body.stealPlan.strengths) ? (body.stealPlan as StealPlan) : null;
   const stealText = stealPlan ? formatStealPlanForPrompt(stealPlan) : "";
+  // グッドボタン・登録の意味づけの実例（分析済み台本から。自作禁止）
+  const ctaExamplesText = Array.isArray(body.ctaExamples) ? formatCtaExamplesForPrompt(body.ctaExamples as CtaExample[]) : "";
   const stealSkeletonRules = stealText ? `${stealText}
 - 【骨組みへの反映（必達）】各セクションの見出しの末尾に「｜上げる／揺らす／緩める／参加」のどれかを付け、上の「今回の区間ごとの役割」と一致させる。
   上の「上手さ」を使うセクションには「> 🎯 盗む#番号: どう実現するか（言い回しは新作）」の行を必ず書く。番号が1つも出てこない骨組みは失格。
@@ -309,6 +312,9 @@ ${tarotAbstract}
 ${cardPlanText}
 - 骨組みの各カードセクションには、上記の抽選カード名（正位置/逆位置込み）と「正統な意味」を必ず転記すること。カードの解釈は記載の意味の範囲内でだけ設計する。`}
 
+${ctaExamplesText ? `${ctaExamplesText}
+- 骨組みの冒頭セクションに「グッドボタン＝（借りた理屈）／登録＝（借りた理屈）／出どころ」を1行で明記すること
+` : ""}
 ${TAROT_IMAGERY_TECHNIQUES}
 - 骨組みでは「どのカードで絵柄実況・あなた重ね等をやるか（重点2〜3枚）」をセクション内に明記すること
 ` : ""}${style === "education" ? `
