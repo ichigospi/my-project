@@ -720,6 +720,25 @@ export function scanAudienceLayers(script: string): QualityCheckItem[] {
   return [];
 }
 
+// 絵柄の説明が長い・飾りすぎ（普段の会話で言わない語で絵を描写している）。雰囲気が伝わる最小限でよい
+const ORNATE_WORDS = /スフィンクス|月桂樹|聖獣|天蓋|たわわ|無限大の印|月明かり|赤いマント|金星|12の星|手綱|月桂冠|荘厳|燦然|煌め|佇ん|たたずん/;
+export function scanImageryVerbosity(script: string): QualityCheckItem[] {
+  const items: QualityCheckItem[] = [];
+  // 開示の直後の段落（絵柄の段落）だけを見る。意味の説明（「〜が表すのは」）より前の部分
+  const re = /「([^「」]{1,14}?)(の)?(正位置|逆位置)」です[。！]\s*([^]*?)(?=\n\s*\n|$)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(script)) !== null) {
+    const para = m[4];
+    const cut = para.search(/が表すのは|の意味は|正位置なら|逆位置なら|正位置で出た|逆位置で出た|のカードが出た/);
+    const desc = (cut >= 0 ? para.slice(0, cut) : para).replace(/\s+/g, "");
+    const name = m[1];
+    const ornate = desc.match(ORNATE_WORDS);
+    if (desc.length > 90) items.push({ name: `${name}: 絵柄の説明が長い（${desc.length}字）`, status: "warn", comment: `絵柄の説明は、雰囲気が伝わる最小限（1〜2文、60字程度）でよい決まりです。「${desc.slice(0, 50)}…」`, suggestion: "読みに使う要素だけ残し、使わない細部（人物の装い・背景・小物）は削る" });
+    else if (ornate) items.push({ name: `${name}: 絵柄の説明に普段言わない語（${ornate[0]}）`, status: "warn", comment: `「${ornate[0]}」は普段の会話で使わない飾りの語です。絵柄は分かりやすい言葉で、説得に必要な分だけ`, suggestion: "読みで使う要素だけを、ふだんの言葉で言う（例: 白と黒の2頭が引く戦車／大きな輪の中で人が踊っている）" });
+  }
+  return items;
+}
+
 export function scanOmamoriOrder(script: string): QualityCheckItem[] {
   const t = script.replace(/\s+/g, "");
   if (!/無料の霊視鑑定|無料鑑定/.test(t)) return [];
@@ -1378,6 +1397,7 @@ export function runMechanicalChecks(script: string, approvedScripts?: string[], 
     ...scanDeviceCta(script),
     ...scanOmamoriOrder(script),
     ...scanAudienceLayers(script),
+    ...soften(scanImageryVerbosity(script)),
     ...soften(scanJustificationRepeat(script, approvedScripts || [])),
     ...scanExcludedCards(script),
     ...scanNudityWords(script),
