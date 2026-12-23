@@ -3,6 +3,7 @@
 import { nowIso } from "./server-clock";
 import { idbAvailable, idbLoadAll, idbPutMany, idbDeleteMany, resetProjectDb, idbGetHistory, idbPutHistory } from "./project-db";
 import type { ScriptHeading } from "./script-headings";
+import type { StealPlan } from "./steal-plan";
 
 // ===== ジャンル・スタイル =====
 export type Genre = "love" | "money" | "general" | "relationship";
@@ -224,6 +225,8 @@ export interface ScriptProject {
   // テロップ見出し（画面右上の「N枚目　何を占っているか」。タロットの合格台本に対して生成。編集可）
   scriptHeadings?: ScriptHeading[];
   scriptHeadingsAt?: string;
+  // 盗むポイント（上位互換設計）。元台本をうちの基準と読み比べた結果。ライターがOKを押すまで骨組みは作れない（作られている企画だけ）
+  stealPlan?: StealPlan;
   // タロットの2段階骨組み: カードリーディング部分の抽象ロジック（確認・編集後に具体展開）
   abstractLogic?: string;
   // 構成提案で選択したパターンライブラリのID

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { formatStealPlanForPrompt, type StealPlan } from "@/lib/steal-plan";
 import { callAi } from "@/lib/ai-call";
 import { formatEssenceForPrompt, type ScriptEssence } from "@/lib/script-analysis-store";
 import { runMechanicalChecks } from "@/lib/qc-blacklist";
@@ -212,6 +213,12 @@ M. 予告の回収・元ネタ本質の反映・テーマ整合・抽選照合
      「時期を視る」と言ったカードに時期が無い、「理由を視る」と言ったカードが別の話をしている等、宣言と中身がずれていれば fail（カード番号と宣言文を引用）
    - 【カードの意味と展開の整合】カードの意味として挙げた語（例:「助けを受け入れる」）と、その直後のリーディングの展開（仮想敵批判・常識破壊の内容）が逆向きになっていれば fail（該当文を引用）
    - 【冒頭1行目の訴求比較（元ネタがある場合）】元ネタ台本の冒頭30秒と本台本の冒頭30秒を並べ、言い切りの強さ・相手の状態が頭に浮かぶか・1行目で止まる力を比べる。本台本が明らかに弱ければ warn（元ネタの1行目と本台本の1行目を引用して差を言う）
+   - 【盗むポイントの反映（【上位互換設計】が与えられた場合・必達）】設計の「上手さ」各項目について、「今回はこうする」が指定の区間で実際に実現しているかを1つずつ判定する。
+     欠けていれば fail（番号と見出しを挙げ、どの区間に無いかを言う）。元台本の文をほぼそのまま写していれば fail（該当文を引用）
+   - 【感情の曲線の照合（【上位互換設計】が与えられた場合）】区間ごとに本文の温度（上げる／揺らす／緩める／参加）を読み取り、設計の役割と並べる。
+     「揺らす」と設計した区間が揺れていない、揺らした直後の区間で安心に戻していない、揺らす指定の無い区間で不安を足している、全区間がほぼ同じ温度 → warn（2か所以上なら fail。区間名と該当文を引用）
+   - 【余白の回収（【上位互換設計】が与えられた場合・必達）】設計で本編に残すとした余白（「向きは残す」等）が、本編で実際に残っているか（言い切って潰していないか）、終盤の無料鑑定の未知数がその余白と同じ内容か。
+     余白を本編で言い切って潰している、または未知数が本編で言い切った内容を「分からない」と言い直している → fail（該当文を引用）
    - 【元ネタの本質の反映（【元ネタの本質】が与えられた場合・必達）】「必ず反映する要素」の各項目が本文に反映されているかを1つずつ判定。
      欠落があれば fail（欠けた項目名を列挙）。表面の構成だけ似せて中身が落ちている場合は必ず指摘する
    - 【テーマ整合】言い当てシーン・訴求・例えが台本のジャンルと合っているか。別ジャンルの定番シーン（金運の「値札を棚に戻す」等）を流用して
@@ -378,6 +385,7 @@ function buildUserPrompt(p: {
   genre?: string;
   drawSpec?: string;
   cardPlan?: CardPlan | null;
+  stealPlan?: StealPlan | null;
 }): string {
   const lines: string[] = [];
   lines.push("【チェック対象の生成台本】");
@@ -401,6 +409,11 @@ function buildUserPrompt(p: {
     lines.push("");
     lines.push(formatEssenceForPrompt(p.essence, "元ネタ"));
     lines.push("※上の「必ず反映する要素」の各項目が本文に反映されているかを M. で1つずつ判定すること");
+  }
+  if (p.stealPlan && p.stealPlan.strengths?.length) {
+    lines.push("");
+    lines.push(formatStealPlanForPrompt(p.stealPlan, { forQc: true }));
+    lines.push("※上の「上手さ」各項目の反映・感情の曲線・余白の回収を M. で判定すること");
   }
   if (p.cardPlan?.slots?.length) {
     lines.push("");
@@ -541,6 +554,7 @@ export async function POST(request: NextRequest) {
       drawSpec?: string;
       recentScripts?: string[];
       cardPlan?: CardPlan | null;
+      stealPlan?: StealPlan | null;
       targetChars?: number;
       minChars?: number;
       // カードを引いたときに抽選した型（設計表の techniques）と、選択中の登録パターン。反映を構造化判定する
@@ -563,6 +577,7 @@ export async function POST(request: NextRequest) {
       genre,
       drawSpec,
       cardPlan: cardPlan || null,
+      stealPlan: (body as { stealPlan?: StealPlan | null }).stealPlan || null,
     });
     // 元ネタ準拠モード: テンプレ構成に従っていないこと自体は指摘対象から外す
     if ((body as { structureMode?: string }).structureMode === "reference") {
