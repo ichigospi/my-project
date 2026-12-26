@@ -17,6 +17,9 @@ import { getPatterns, buildSelectedPatternsBlock, updatePattern, removePattern, 
 import { pushSharedSettings } from "@/lib/shared-sync";
 import { cardPlanText, wallBounceMessage } from "@/lib/wallbounce";
 import StealPlanPanel from "./StealPlanPanel";
+import DesignSheetPanel from "./DesignSheetPanel";
+import { sheetInputHash, type DesignSheet } from "@/lib/design-sheet";
+import { clampTargetChars } from "@/lib/project-store";
 import { extractCtaExamples } from "@/lib/cta-examples";
 import { promoteCandidate, type StealPlan } from "@/lib/steal-plan";
 import type { ScriptProject, RuleProposal, SuggestionDraft, CardPlan, CardSlot, DrawnTechnique } from "@/lib/project-store";
@@ -604,8 +607,71 @@ export default function StepProposal({ project, onUpdate, onNavigate }: { projec
     onUpdate({ ...project, stealPlan: { ...project.stealPlan, approvedAt: new Date().toISOString(), approvedBy: project.assigneeName || undefined } });
     pushSharedSettings();
   };
+  // --- 設計書（面A・段3）。選抜係が1枚にまとめ、ライターがOKを押すと骨組み・台本へ。オーナー確認は条件付き（フラグが立った企画だけ）
+  const [sheetBusy, setSheetBusy] = useState(false);
+  const [sheetError, setSheetError] = useState("");
+  const sheetInputs = () => sheetInputHash([(project.cardPlan?.slots || []).map((s) => [s.card?.name, s.card?.orientation, s.message]), project.stealPlan?.createdAt, project.title]);
+  const sheetStale = !!project.designSheet?.inputHash && project.designSheet.inputHash !== sheetInputs();
+  const generateDesignSheet = async (note?: string) => {
+    const aiApiKey = getApiKey("ai_api_key");
+    if (!aiApiKey) { setSheetError("AI APIキーを設定してください"); return; }
+    if (!isCardPlanFilled(project.cardPlan)) { setSheetError("先にカード設計表（カード＋伝えること）を埋めてください"); return; }
+    setSheetBusy(true); setSheetError("");
+    try {
+      const approved = getProjects()
+        .filter((p) => p.id !== project.id && p.channelId === project.channelId && p.scriptReviewStatus === "approved")
+        .sort((a, b) => (b.approvedAt || b.updatedAt || "").localeCompare(a.approvedAt || a.updatedAt || ""));
+      const recentTypeHeads = Array.from(new Set(approved.slice(0, 3).flatMap((p) => (p.typeTags || []).map((x) => x.itemHead))));
+      const knownTypeHeads = Array.from(new Set(approved.flatMap((p) => (p.typeTags || []).map((x) => x.itemHead))));
+      const typeSamples: { head: string; quote: string; title: string }[] = [];
+      for (const p of approved) for (const x of (p.typeTags || []).slice().sort((a, b) => Number(!!b.confirmed) - Number(!!a.confirmed))) {
+        if (typeSamples.filter((s) => s.head === x.itemHead).length >= 2) continue;
+        typeSamples.push({ head: x.itemHead, quote: x.quote, title: p.title });
+        if (typeSamples.length >= 120) break;
+      }
+      const prevMainLayer = approved.find((p) => p.designSheet?.mainLayer)?.designSheet?.mainLayer || "";
+      const res = await fetch("/api/script/design-sheet", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topic: project.title, genre: project.genre, channelId: project.channelId || "",
+          targetChars: clampTargetChars(getPresetFor(project.genre as Genre, project.style as Style, project.channelId)?.targetWordCount, project.style),
+          essence: mainAnalysis?.essence ?? null,
+          stealPlan: project.stealPlan && project.stealPlan.sourceAnalysisId === mainAnalysis?.id ? project.stealPlan : null,
+          cardSlots: (project.cardPlan?.slots || []).map((sl) => ({ role: sl.role, title: sl.title, content: sl.content, card: sl.card, meaning: sl.meaning, message: sl.message })),
+          drawSpec: project.drawSpec || "",
+          sourceOpening: (mainAnalysis?.transcript || "").replace(/\s+/g, " ").trim().slice(0, 90),
+          recentTypeHeads, knownTypeHeads, typeSamples, prevMainLayer,
+          previousSheet: note ? project.designSheet || null : null,
+          note: note || undefined,
+          aiApiKey, aiModel: getAiModel("check"),
+        }),
+      });
+      const d = await res.json();
+      if (d.error) { setSheetError(d.error); return; }
+      onUpdate({ ...project, designSheet: d.sheet as DesignSheet });
+      pushSharedSettings();
+    } catch (e) { setSheetError(e instanceof Error ? e.message : "設計書の作成に失敗しました"); }
+    finally { setSheetBusy(false); }
+  };
+  const updateSheet = (s: DesignSheet) => { onUpdate({ ...project, designSheet: s }); pushSharedSettings(); };
+  const writerApproveSheet = () => { if (!project.designSheet) return; updateSheet({ ...project.designSheet, writerApprovedAt: new Date().toISOString(), notes: [...project.designSheet.notes, { at: new Date().toISOString(), by: "writer", note: "この設計で生成する" }] }); };
+  const ownerApproveSheet = () => { if (!project.designSheet) return; updateSheet({ ...project.designSheet, ownerApprovedAt: new Date().toISOString(), notes: [...project.designSheet.notes, { at: new Date().toISOString(), by: "owner", note: "3点OK" }] }); };
+  // 設計書の自動作成: タロットで、設計表が埋まり、盗むポイントがあり、まだ骨組みが無い企画
+  useEffect(() => {
+    if (project.style !== "tarot" || sheetBusy || !isCardPlanFilled(project.cardPlan)) return;
+    if (!project.stealPlan || project.stealPlan.sourceAnalysisId !== mainAnalysis?.id) return;
+    if (project.structureProposal?.concept) return;
+    if (project.designSheet && !sheetStale) return;
+    generateDesignSheet();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.style, project.cardPlan?.filledAt, project.stealPlan?.createdAt, mainAnalysis?.id]);
+  // 設計書ゲート: 設計書がある企画は、ライターOK（要確認の企画はオーナーの3点OKも）まで骨組みを作れない
+  const sheetGate = project.style === "tarot" && !!project.designSheet && !(project.designSheet.writerApprovedAt && (!project.designSheet.needsOwner || project.designSheet.ownerApprovedAt));
+  const sheetApproved = !!project.designSheet?.writerApprovedAt && (!project.designSheet?.needsOwner || !!project.designSheet?.ownerApprovedAt);
+
   // OKゲート: 盗むポイントが作られている企画は、OKを押すまで骨組みを作れない（作られていない既存企画・テンプレ構成はそのまま進める）
-  const stealGate = !!project.stealPlan && !project.stealPlan.approvedAt;
+  // 段3以降: 盗むポイントのOKはオーナー側の任意確認に移し、ライターのOKは設計書の1回だけ。設計書が無い旧企画だけ従来のゲート
+  const stealGate = project.designSheet ? sheetGate : (!!project.stealPlan && !project.stealPlan.approvedAt);
 
   // --- カード設計表（コア5枚＋元ネタ固有の追加カード。枚数・順番・役割の基準） ---
   const [planBusy, setPlanBusy] = useState(false);
@@ -734,7 +800,10 @@ export default function StepProposal({ project, onUpdate, onNavigate }: { projec
           userPrompt: [promptText, opts?.extraPrompt].filter(Boolean).join("\n") || undefined,
           currentSkeleton: skeleton || undefined,
           rulesText,
-          stealPlan: project.stealPlan?.approvedAt ? project.stealPlan : undefined,
+          stealPlan: project.stealPlan && (project.stealPlan.approvedAt || sheetApproved) ? project.stealPlan : undefined,
+          // 設計書（面A。ライターOK済み）: 骨組みはこの時系列どおりに
+          designSheet: sheetApproved ? project.designSheet : undefined,
+          channelId: project.channelId || "",
           // グッドボタン・登録の意味づけの実例（分析ライブラリ全体から再生数順）
           ctaExamples: extractCtaExamples(getAnalyses(), { limit: 8 }),
         }),
@@ -1472,6 +1541,15 @@ ${p.content}`;
 
           {/* Step 3（タロット以外は Step 1）: 台本の骨組み */}
           <div className={`rounded-2xl border-2 p-5 shadow-sm ${step3Done ? "border-emerald-300 bg-emerald-50/60" : (isTarot ? step2Done : true) ? "border-emerald-400 bg-emerald-50/60" : "border-gray-200 bg-gray-50"}`}>
+            {isTarot && project.cardPlan?.slots?.length ? (
+              <div className="mb-4">
+                <DesignSheetPanel sheet={project.designSheet || null} projectId={project.id} channelId={project.channelId || ""} busy={sheetBusy} error={sheetError}
+                  canGenerate={isCardPlanFilled(project.cardPlan) && !!project.stealPlan}
+                  cannotReason={!isCardPlanFilled(project.cardPlan) ? "先にStep 1でカードを引き、「伝えること」を埋めてください。" : !project.stealPlan ? "先に「盗むポイント」が出るのを待ってください。" : undefined}
+                  stale={sheetStale}
+                  onGenerate={(note) => generateDesignSheet(note)} onChange={updateSheet} onWriterApprove={writerApproveSheet} onOwnerApprove={ownerApproveSheet} />
+              </div>
+            ) : null}
             <StepHeader n={stepNo(3)} title={isTarot ? "台本の骨組みを作る（具体ロジック）" : "台本の骨組みを作る"}
               desc={isTarot ? "カード設計表（カード・伝えること・背骨）を、セクションごとの具体的な骨組みに展開します。ここを確認して、次の「台本出力」に進みます。" : "参考動画の分析を基に、セクションごとの骨組みを作ります。"}
               done={step3Done}
@@ -1499,7 +1577,7 @@ ${p.content}`;
               </div>
             )}
             {isTarot && !step2Done && <p className="text-base text-gray-600">先に Step 1 でカードを引き、「伝えることをAIで埋める」を済ませてください（設計表がそのまま骨組みの元になります）。</p>}
-            {stealGate && <p className="text-base text-violet-800 font-medium">上の「盗むポイント」を読んで「OK、この設計で作る」を押すと、骨組みを作れます。</p>}
+            {stealGate && <p className="text-base text-violet-800 font-medium">{project.designSheet ? "上の「設計書」を読んで「この設計で生成する（OK）」を押すと、骨組みを作れます。" : "上の「盗むポイント」を読んで「OK、この設計で作る」を押すと、骨組みを作れます。"}</p>}
             {applyingFix && (
               <div className="mb-3 flex items-center gap-2 text-sm font-medium text-accent">
                 <div className="w-4 h-4 border-2 border-accent border-t-transparent rounded-full animate-spin" />

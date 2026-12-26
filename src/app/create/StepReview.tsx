@@ -20,6 +20,8 @@ import { getScriptHistory, loadScriptHistory, getProjects, wallCount, WALL_COUNT
 import { HEADING_MAX, headingLength, headingsToList, renderScriptWithHeadings, type ScriptHeading } from "@/lib/script-headings";
 import TarotCardGallery from "@/components/TarotCardGallery";
 import { paraDiff, diffStats, inlineDiff } from "@/lib/para-diff";
+import { formatDesignSheetForDiscussion, SHEET_FIXED_CONSTRAINTS } from "@/lib/design-sheet";
+import { QC_BLACKLIST } from "@/lib/qc-blacklist";
 
 function textHash(s: string): string {
   let h = 0;
@@ -458,8 +460,13 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
           title="提出台本の原文と完成台本を横並びで比較">
           比較（原文 ⇄ 完成）
         </button>
+        {project.designSheet && (
+          <button onClick={() => navigator.clipboard.writeText(formatDesignSheetForDiscussion(project.designSheet!, { projectId: project.id, fixedConstraints: SHEET_FIXED_CONSTRAINTS, banWords: QC_BLACKLIST.filter((r) => r.level === "fail" && r.label).map((r) => r.label as string), script: reviewed }))}
+            title="設計書＋固定の制約＋この台本を、外のAIに貼れる形でコピー"
+            className="ml-auto px-3 py-1.5 rounded-lg bg-gray-900 text-white text-sm hover:bg-gray-800">壁打ち用にコピー（設計書＋台本）</button>
+        )}
         <button onClick={() => navigator.clipboard.writeText(reviewed)}
-          className="ml-auto px-3 py-1.5 rounded-lg border border-gray-200 text-sm hover:bg-gray-50">コピー</button>
+          className={`${project.designSheet ? "" : "ml-auto "}px-3 py-1.5 rounded-lg border border-gray-200 text-sm hover:bg-gray-50`}>コピー</button>
       </div>
 
       {/* タロット: 台本の本文から読み取った実際のカードの絵柄（差し替え後のカードもここで確認できる） */}

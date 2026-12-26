@@ -12,6 +12,9 @@ import { runConsistencyPass } from "@/lib/consistency";
 import { loadCustomBans } from "@/lib/custom-bans";
 import type { CardPlan } from "@/lib/project-store";
 import { formatStealPlanForPrompt, type StealPlan } from "@/lib/steal-plan";
+import { formatDesignSheetForWriter, type DesignSheet } from "@/lib/design-sheet";
+import { loadFormRules, loadVoiceSamples } from "@/lib/voice-store";
+import { formatSideBForPrompt } from "@/lib/voice-types";
 import { formatCtaExamplesForPrompt, type CtaExample } from "@/lib/cta-examples";
 
 // タロット台本の生成（新方式）: 分割せず1回で書く。
@@ -107,6 +110,14 @@ ${listText}`);
     const essenceText = essence ? formatEssenceForPrompt(essence, "元ネタ") : "";
     const stealPlan = body.stealPlan && typeof body.stealPlan === "object" && Array.isArray(body.stealPlan.strengths) ? (body.stealPlan as StealPlan) : null;
     const stealText = stealPlan ? formatStealPlanForPrompt(stealPlan, { compact: true }) : "";
+    // 設計書（面A・ライターOK済み）＋面B（文の形のルール・声の見本。チャンネルからサーバー側で読む）
+    const designSheet = body.designSheet && typeof body.designSheet === "object" && Array.isArray(body.designSheet.timeline) ? (body.designSheet as DesignSheet) : null;
+    let sheetText = "";
+    if (designSheet) {
+      const channelId = String(body.channelId || "");
+      const [rules, voice] = await Promise.all([loadFormRules(channelId).catch(() => []), loadVoiceSamples(channelId).catch(() => [])]);
+      sheetText = `${formatDesignSheetForWriter(designSheet)}\n\n${formatSideBForPrompt(rules, voice)}\n`;
+    }
     const ctaExamplesText = Array.isArray(body.ctaExamples) ? formatCtaExamplesForPrompt(body.ctaExamples as CtaExample[]) : "";
     const patternsText = patterns.length ? `【登録パターン（狙いを満たす。文面は自分で作る）】\n${patterns.map((p) => `- [${p.category || "パターン"}] ${p.title}: ${p.content.replace(/\s+/g, " ").slice(0, 300)}`).join("\n")}` : "";
     const narratorText = profile ? `【語り手】
@@ -121,7 +132,7 @@ ${listText}`);
 マーケターとして: 元ネタがハマった訴求の中身と構図を引き継ぎ、選民→共感→常識破壊→解決→理想の未来→無料鑑定、の欲求の流れで、視聴者が自分ごとにして最後まで見て動く設計にする。
 下のブリーフに沿って、視聴者1人に語りかける台本を1本、最初から最後まで一続きで書いてください。これは喋るための台本です。
 
-【今回の台本】
+${sheetText ? `${sheetText}\n` : ""}【今回の台本】
 テーマ（タイトル）: ${topic || "（未設定）"}
 ジャンル: ${genre || "（未設定）"}／構成: ${structureMode === "reference" ? "元ネタ準拠（骨組みの構成に従う）" : "いつものテンプレ"}
 目標文字数: 約${targetChars.toLocaleString()}字（本文のみ。下限${Math.round(targetChars * 0.9).toLocaleString()}字、上限9,000字）

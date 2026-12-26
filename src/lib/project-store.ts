@@ -259,6 +259,7 @@ export interface ScriptProject {
   metrics?: ProjectMetrics;              // 計測（段0）
   typeTags?: import("./voice-types").TypeTag[]; // 合格台本の型タグ（段2。設計書の実文と「初めて使う型」の判定に使う）
   typeTagsAt?: string;
+  designSheet?: import("./design-sheet").DesignSheet; // 設計書 面A（段3。ライターが唯一読むもの。OKで骨組み・台本へ）
   replaceLog?: ReplaceLogEntry[];        // 直近の生成・修正でかかった表記の自動置換
   // タロットの2段階骨組み: カードリーディング部分の抽象ロジック（確認・編集後に具体展開）
   abstractLogic?: string;

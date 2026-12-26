@@ -8,6 +8,7 @@ import { formatCardPlanForPrompt, formatCardPlanAsAbstract, isCardPlanFilled, ty
 import { referenceModeBlock } from "@/lib/structure-mode";
 import { reallocateSkeletonChars } from "@/lib/skeleton-chars";
 import { formatStealPlanForPrompt, type StealPlan } from "@/lib/steal-plan";
+import { formatDesignSheetForWriter, type DesignSheet } from "@/lib/design-sheet";
 import { formatCtaExamplesForPrompt, type CtaExample } from "@/lib/cta-examples";
 
 // 骨組み出力は最大16Kトークンと長く生成に時間がかかるため、関数の実行上限を延長する
@@ -112,6 +113,11 @@ CTA: ${a.analysisResult?.ctas?.join(" / ")}
   // 盗むポイント（ライター承認済みの上位互換設計）。基本構成の型より優先。禁止事項・導線・世界観・カードの読みは据え置き
   const stealPlan: StealPlan | null = body.stealPlan && typeof body.stealPlan === "object" && Array.isArray(body.stealPlan.strengths) ? (body.stealPlan as StealPlan) : null;
   const stealText = stealPlan ? formatStealPlanForPrompt(stealPlan) : "";
+  // 設計書（面A・ライターOK済み）: 骨組みはこの時系列どおりに組む。盗むポイント・型・導線はここに割り付け済み
+  const designSheet: DesignSheet | null = body.designSheet && typeof body.designSheet === "object" && Array.isArray(body.designSheet.timeline) ? (body.designSheet as DesignSheet) : null;
+  const designSheetText = designSheet ? `${formatDesignSheetForWriter(designSheet)}
+- 【骨組みへの反映（必達）】セクションは設計書の時系列の行と1対1にし、見出しに行番号と区間名を付ける。各行の「言うこと」の台詞と実文の抜粋を、そのセクションの骨子に書き写す（言い換え可の台詞は言い回しを変えてよい）。字数目安は設計書の行の字数に従う
+` : "";
   // グッドボタン・登録の意味づけの実例（分析済み台本から。自作禁止）
   const ctaExamplesText = Array.isArray(body.ctaExamples) ? formatCtaExamplesForPrompt(body.ctaExamples as CtaExample[]) : "";
   const stealSkeletonRules = stealText ? `${stealText}
@@ -206,7 +212,7 @@ ${worldviewPromptBlock()}
 
 以下の参考動画の分析を基に、元ネタを超える「上位互換」の台本骨組みを設計してください。
 これは元ネタの設計図をそのまま使い、中身の訴求だけを一段強くするための骨組みです。
-${stealSkeletonRules}
+${designSheetText}${stealSkeletonRules}
 【鉄則】
 - 構成は元ネタを完全にトレースする: セクションの順番・役割・尺配分をそのまま踏襲し、勝手に組み替えない
 - トレースの基本イメージ: 「別の話に差し替える」のではなく「同じ効果・同じ役割を持つ訴求や例えを、別の言い方で言い直す」。各セクションの訴求の中身・狙う感情・例えの構図は元ネタのまま維持し、言い回しだけを自チャンネルの言葉にする設計を書くこと
