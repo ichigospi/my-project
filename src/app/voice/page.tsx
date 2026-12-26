@@ -301,6 +301,9 @@ export default function VoicePage() {
         )}
       </section>
 
+      {/* D. 倉庫 */}
+      <WarehouseSection />
+
       {/* 書き手に渡る形 */}
       <section className="mb-8 rounded-2xl border border-gray-200 bg-white p-5">
         <div className="flex items-center gap-3 mb-2">
@@ -310,5 +313,131 @@ export default function VoicePage() {
         <pre className="text-xs text-gray-700 whitespace-pre-wrap leading-relaxed bg-gray-50 rounded-xl p-3 max-h-[360px] overflow-y-auto">{sideB}</pre>
       </section>
     </div>
+  );
+}
+
+// D. 倉庫（段6）。コードの型＋台帳。1件ごとに必須4項目（出どころ・場所・目的・禁止）、状態（使う／休眠／承認待ち）、回数。統合候補は提示だけ。
+type WItem = { bankId: string; bankLabel: string; head: string; text: string; fromCode: boolean; entry?: { key: string; status: "active" | "dormant" | "pending"; purpose?: string; place?: string; bans?: string; sourceQuote?: string; sourceNote?: string; offered: number; chosen: number; ownerRemoved: number; text?: string } };
+type WBank = { id: string; label: string; category: string; items: WItem[] };
+function WarehouseSection() {
+  const [banks, setBanks] = useState<WBank[]>([]);
+  const [merges, setMerges] = useState<{ bankId: string; bankLabel: string; a: string; b: string; score: number }[]>([]);
+  const [openBank, setOpenBank] = useState<string | null>(null);
+  const [edit, setEdit] = useState<{ key: string; purpose: string; place: string; bans: string; sourceQuote: string; sourceNote: string } | null>(null);
+  const [add, setAdd] = useState<{ bankId: string; head: string; text: string; purpose: string; place: string; bans: string; sourceQuote: string; sourceNote: string; convert: boolean }>({ bankId: "", head: "", text: "", purpose: "", place: "", bans: "", sourceQuote: "", sourceNote: "", convert: true });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [filter, setFilter] = useState<"all" | "dormant" | "pending" | "missing">("all");
+  const load = async () => {
+    try { const r = await fetch("/api/bank-ledger"); const d = await r.json(); if (!d.error) { setBanks(d.banks || []); setMerges(d.mergeCandidates || []); if (!add.bankId && d.banks?.length) setAdd((a) => ({ ...a, bankId: d.banks[0].id })); } } catch {}
+  };
+  useEffect(() => { void load(); // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const post = async (body: Record<string, unknown>) => {
+    setBusy(true);
+    try { const r = await fetch("/api/bank-ledger", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); const d = await r.json(); if (d.error) { setMsg(d.error); return false; } await load(); return true; }
+    finally { setBusy(false); }
+  };
+  const total = banks.reduce((n, b) => n + b.items.length, 0);
+  const nDormant = banks.reduce((n, b) => n + b.items.filter((i) => i.entry?.status === "dormant").length, 0);
+  const nPending = banks.reduce((n, b) => n + b.items.filter((i) => i.entry?.status === "pending").length, 0);
+  const missing = (i: WItem) => !(i.entry?.purpose && i.entry?.place && i.entry?.sourceQuote);
+  const visible = (i: WItem) => filter === "all" ? true : filter === "dormant" ? i.entry?.status === "dormant" : filter === "pending" ? i.entry?.status === "pending" : missing(i);
+  const statusBadge = (i: WItem) => { const s = i.entry?.status || "active"; return s === "dormant" ? <span className="text-[10px] px-1.5 py-0.5 rounded bg-gray-200 text-gray-700">休眠</span> : s === "pending" ? <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">承認待ち</span> : <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">使う</span>; };
+  return (
+    <section className="mb-8 rounded-2xl border border-gray-200 bg-white p-5">
+      <div className="flex items-center gap-3 mb-2 flex-wrap">
+        <h2 className="text-lg font-bold">D. 倉庫（{banks.length}バンク・{total}型）</h2>
+        <span className="text-xs text-gray-500">1件に 出どころの原文・使う場所・目的1行・禁止 を持つ。候補に3回上がって選ばれない、またはオーナーが2回続けて外した型は休眠</span>
+        <div className="ml-auto flex gap-1 text-xs">
+          {([["all", "すべて"], ["missing", "必須4項目が未記入"], ["dormant", `休眠 ${nDormant}`], ["pending", `承認待ち ${nPending}`]] as const).map(([k, label]) => (
+            <button key={k} onClick={() => setFilter(k)} className={`px-2 py-1 rounded-lg border ${filter === k ? "bg-gray-900 text-white border-gray-900" : "border-gray-200 hover:bg-gray-50"}`}>{label}</button>
+          ))}
+        </div>
+      </div>
+      {msg && <p className="text-xs text-red-700 mb-2">{msg} <button onClick={() => setMsg("")} className="underline">閉じる</button></p>}
+
+      {/* 新しい型を入れる */}
+      <details className="mb-3 rounded-xl border border-dashed border-gray-300 p-3">
+        <summary className="text-sm font-bold cursor-pointer">＋ 新しい型を入れる（目的とニュアンスで。受け入れ時に世界観を変換。承認するまで候補に入りません）</summary>
+        <div className="grid md:grid-cols-2 gap-2 mt-2 text-sm">
+          <select value={add.bankId} onChange={(e) => setAdd({ ...add, bankId: e.target.value })} className="px-2 py-1.5 rounded border border-gray-200 bg-white">{banks.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}</select>
+          <input value={add.head} onChange={(e) => setAdd({ ...add, head: e.target.value })} placeholder="型名（例: 濁った輪型）" className="px-2 py-1.5 rounded border border-gray-200" />
+          <textarea value={add.text} onChange={(e) => setAdd({ ...add, text: e.target.value })} rows={4} placeholder="本文（目的＝…。ニュアンス＝…。誘発する感情＝…。条件・禁止＝…）" className="md:col-span-2 px-2 py-1.5 rounded border border-gray-200" />
+          <input value={add.purpose} onChange={(e) => setAdd({ ...add, purpose: e.target.value })} placeholder="目的1行（必須）" className="px-2 py-1.5 rounded border border-gray-200" />
+          <input value={add.place} onChange={(e) => setAdd({ ...add, place: e.target.value })} placeholder="使う場所（例: 3枚目の常識破壊／終盤の放置リスク）" className="px-2 py-1.5 rounded border border-gray-200" />
+          <input value={add.bans} onChange={(e) => setAdd({ ...add, bans: e.target.value })} placeholder="禁止（この型でやってはいけないこと）" className="px-2 py-1.5 rounded border border-gray-200" />
+          <input value={add.sourceNote} onChange={(e) => setAdd({ ...add, sourceNote: e.target.value })} placeholder="出どころの名前（元台本名／Threads @…）" className="px-2 py-1.5 rounded border border-gray-200" />
+          <textarea value={add.sourceQuote} onChange={(e) => setAdd({ ...add, sourceQuote: e.target.value })} rows={2} placeholder="出どころの原文抜粋（言い換えずにそのまま。必須）" className="md:col-span-2 px-2 py-1.5 rounded border border-gray-200" />
+          <label className="text-xs flex items-center gap-1"><input type="checkbox" checked={add.convert} onChange={(e) => setAdd({ ...add, convert: e.target.checked })} />世界観を変換する（氣・オーラ→波動、龍神・神様→守護天使様）</label>
+          <div className="flex justify-end"><button onClick={async () => { if (await post({ action: "add", ...add })) { setAdd({ ...add, head: "", text: "", purpose: "", place: "", bans: "", sourceQuote: "", sourceNote: "" }); setMsg("承認待ちとして入れました"); } }} disabled={busy || !add.head || !add.text || !add.purpose || !add.sourceQuote} className="text-sm px-3 py-1.5 rounded-lg bg-accent text-white disabled:opacity-40">入れる</button></div>
+        </div>
+      </details>
+
+      {/* 統合候補 */}
+      {merges.length > 0 && (
+        <details className="mb-3 rounded-xl border border-gray-100 bg-gray-50 p-3">
+          <summary className="text-sm font-bold cursor-pointer">統合候補 {merges.length}件（本文がよく似ている2件。自動では統合しません）</summary>
+          <ul className="mt-1 text-xs text-gray-700 space-y-0.5">{merges.map((m, i) => <li key={i}>・{m.bankLabel}: {m.a} ≒ {m.b}（{m.score}%）</li>)}</ul>
+        </details>
+      )}
+
+      {/* 一覧 */}
+      <div className="space-y-1.5">
+        {banks.map((b) => {
+          const items = b.items.filter(visible);
+          if (filter !== "all" && items.length === 0) return null;
+          const open = openBank === b.id;
+          return (
+            <div key={b.id} className="rounded-xl border border-gray-200">
+              <button onClick={() => setOpenBank(open ? null : b.id)} className="w-full flex items-center gap-2 px-3 py-2 text-left">
+                <span className="text-sm font-medium text-gray-800">{b.label}</span>
+                <span className="text-[11px] text-gray-400">{b.category}・{b.items.length}型{filter !== "all" ? `（該当${items.length}）` : ""}</span>
+                <span className="ml-auto text-xs text-gray-400">{open ? "▲" : "▼"}</span>
+              </button>
+              {open && (
+                <div className="px-3 pb-3 space-y-1.5">
+                  {items.map((i) => {
+                    const key = i.entry?.key || `${i.bankId}|${i.head}`;
+                    const e = i.entry;
+                    const editing = edit?.key === key;
+                    return (
+                      <div key={key} className={`rounded-lg border p-2 text-xs ${e?.status === "dormant" ? "border-gray-100 bg-gray-50 opacity-70" : "border-gray-100"}`}>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {statusBadge(i)}
+                          <span className="font-medium text-gray-800">{i.head}</span>
+                          {!i.fromCode && <span className="text-[10px] px-1 rounded bg-sky-100 text-sky-800">追加</span>}
+                          {missing(i) && <span className="text-[10px] px-1 rounded bg-rose-50 text-rose-700">必須4項目が未記入</span>}
+                          <span className="text-[10px] text-gray-400">候補{e?.offered || 0}・選ばれた{e?.chosen || 0}・外された{e?.ownerRemoved || 0}</span>
+                          <div className="ml-auto flex gap-1">
+                            <button onClick={() => setEdit(editing ? null : { key, purpose: e?.purpose || "", place: e?.place || "", bans: e?.bans || "", sourceQuote: e?.sourceQuote || "", sourceNote: e?.sourceNote || "" })} className="px-1.5 py-0.5 rounded border border-gray-200 hover:bg-gray-50">{editing ? "閉じる" : "4項目を書く"}</button>
+                            {e?.status === "pending" && <button onClick={() => post({ action: "setStatus", key, status: "active" })} disabled={busy} className="px-1.5 py-0.5 rounded border border-emerald-300 bg-emerald-50 text-emerald-800">承認して使う</button>}
+                            {(e?.status || "active") === "active" && <button onClick={() => post({ action: "setStatus", key, status: "dormant" })} disabled={busy} className="px-1.5 py-0.5 rounded border border-gray-200 hover:bg-gray-50">休眠に</button>}
+                            {e?.status === "dormant" && <button onClick={() => post({ action: "setStatus", key, status: "active" })} disabled={busy} className="px-1.5 py-0.5 rounded border border-emerald-300 bg-emerald-50 text-emerald-800">復帰</button>}
+                            {!i.fromCode && <button onClick={() => { if (confirm("この追加した型を消しますか？")) void post({ action: "remove", key }); }} disabled={busy} className="px-1.5 py-0.5 rounded border border-gray-200 text-gray-500 hover:text-red-600">消す</button>}
+                          </div>
+                        </div>
+                        <p className="text-gray-600 mt-1 line-clamp-2">{i.text.slice(i.head.length, i.head.length + 220)}</p>
+                        {(e?.purpose || e?.place || e?.sourceQuote) && !editing && <p className="text-gray-500 mt-0.5">{e?.purpose ? `目的: ${e.purpose}　` : ""}{e?.place ? `場所: ${e.place}　` : ""}{e?.bans ? `禁止: ${e.bans}　` : ""}{e?.sourceQuote ? `出どころ: 「${e.sourceQuote.slice(0, 80)}」${e.sourceNote ? `（${e.sourceNote}）` : ""}` : ""}</p>}
+                        {editing && edit && (
+                          <div className="grid md:grid-cols-2 gap-1.5 mt-1.5">
+                            <input value={edit.purpose} onChange={(ev) => setEdit({ ...edit, purpose: ev.target.value })} placeholder="目的1行" className="px-2 py-1 rounded border border-gray-200" />
+                            <input value={edit.place} onChange={(ev) => setEdit({ ...edit, place: ev.target.value })} placeholder="使う場所" className="px-2 py-1 rounded border border-gray-200" />
+                            <input value={edit.bans} onChange={(ev) => setEdit({ ...edit, bans: ev.target.value })} placeholder="禁止" className="px-2 py-1 rounded border border-gray-200" />
+                            <input value={edit.sourceNote} onChange={(ev) => setEdit({ ...edit, sourceNote: ev.target.value })} placeholder="出どころの名前" className="px-2 py-1 rounded border border-gray-200" />
+                            <textarea value={edit.sourceQuote} onChange={(ev) => setEdit({ ...edit, sourceQuote: ev.target.value })} rows={2} placeholder="出どころの原文抜粋（そのまま）" className="md:col-span-2 px-2 py-1 rounded border border-gray-200" />
+                            <div className="md:col-span-2 flex justify-end"><button onClick={async () => { if (await post({ action: "upsert", key, fields: { purpose: edit.purpose, place: edit.place, bans: edit.bans, sourceQuote: edit.sourceQuote, sourceNote: edit.sourceNote } })) setEdit(null); }} disabled={busy} className="px-3 py-1 rounded-lg bg-accent text-white">保存</button></div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
