@@ -27,6 +27,7 @@ import { buildTicket, isRewriteScope } from "@/lib/qc-ticket";
 import { emptyTicket, type TicketLog, type TicketItemState } from "@/lib/project-store";
 import { splitParagraphs } from "@/lib/paragraph-edit";
 import { formatReplaceLog } from "@/lib/auto-replace";
+import FingerprintTable from "@/components/FingerprintTable";
 
 // 簡易ハッシュ（チェック時の台本と現在の台本が一致するか判定用）
 function simpleHash(s: string): string {
@@ -2040,6 +2041,11 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
 
           {/* 元台本と壁打ちチャット */}
           <ScriptChatPanel project={project} />
+
+          {/* 数値指紋（段5）: 元台本と今の台本の勢い・具体・リズムを並べる */}
+          {project.generatedScript && (
+            <FingerprintTable columns={[{ label: "元台本", text: getAnalyses().find((a) => a.id === project.primaryAnalysisId)?.transcript || getAnalyses().find((a) => project.analyses?.includes(a.id) && a.transcript)?.transcript || "" }, { label: "今の台本", text: project.generatedScript }]} />
+          )}
 
           {/* 表記の自動置換ログ（生成・修正の出口で機械が直したもの。勝手に変わった、にしないために必ず見せる） */}
           {project.replaceLog && project.replaceLog.length > 0 && (
