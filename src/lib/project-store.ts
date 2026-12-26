@@ -75,6 +75,9 @@ export interface TicketLog {
 // 合格時の直しの仕分け（段5）: オーナーが書き換えた段落を 声／ルール／この回だけ に分け、声は見本候補、ルールは追加ルール提案へ
 export interface EditTriageItem { index: number; before: string; after: string; kind: "声" | "ルール" | "この回だけ"; reason?: string; slot?: string; ruleTitle?: string; ruleContent?: string; category?: string; applied?: boolean }
 export interface EditTriage { at: string; items: EditTriageItem[]; doneAt?: string }
+// 公開後の信号（段7）。手入力は3項目（冒頭30秒の維持率・平均視聴率・最大の落ち位置）に絞り、公開7日後に促す
+export interface ProjectSignals { publishedAt?: string; views?: number; intro30?: number; avgViewPct?: number; dropAt?: number; comments?: number; lineAdds?: number; enteredAt?: string }
+export interface SectionEdit { rowIndex: number; section: string; typeHead?: string; slot?: string; paras: number; changed: number; fromPct: number; toPct: number }
 export type ParaDiffRowLike = { kind: "same" | "changed" | "removed" | "added"; left: string; right: string };
 export const emptyTicket = (): TicketLog => ({ states: {}, rewriteCount: 0, recheckCount: 0, designReturnCount: 0, lockedParas: [] });
 export const WALL_COUNT_DEFINITION = "壁打ち1回＝オーナーが修正指示を返した往復1回（タップの確認は数えない）";
@@ -278,6 +281,8 @@ export interface ScriptProject {
   designSheet?: import("./design-sheet").DesignSheet; // 設計書 面A（段3。ライターが唯一読むもの。OKで骨組み・台本へ）
   ticket?: TicketLog;                    // 票の処理と回数（段4）
   editTriage?: EditTriage;               // 合格時の直しの仕分け（段5）
+  signals?: ProjectSignals;              // 公開後の信号（段7。手入力3項目＋再生数・コメント・LINE）
+  sectionEdits?: SectionEdit[];          // 合格時: 区間ごとのオーナー修正（段落↔区間の後付け。型に逆引きする）
   replaceLog?: ReplaceLogEntry[];        // 直近の生成・修正でかかった表記の自動置換
   // タロットの2段階骨組み: カードリーディング部分の抽象ロジック（確認・編集後に具体展開）
   abstractLogic?: string;

@@ -12,6 +12,8 @@ import { pullSharedSettings, pushSharedSettings } from "@/lib/shared-sync";
 import { getProjectsByChannel, saveProject, type ScriptProject } from "@/lib/project-store";
 import { VOICE_SLOTS, formatSideBForPrompt, type FormRule, type VoiceSample, type VoiceSlot, type TypeTag } from "@/lib/voice-types";
 import type { VoiceCandidate } from "@/app/api/script/voice-candidates/route";
+import { signalRow, signalMedians, typeStats, sectionStats, repeatedRuleCandidates, pendingVoiceCandidates, signalsDue, MIN_PROJECTS_FOR_TYPE_CONCLUSION } from "@/lib/learning";
+import { addPattern } from "@/lib/pattern-store";
 
 const approvedText = (p: ScriptProject) => p.reviewedScript || p.submittedScript || p.generatedScript || "";
 
@@ -304,6 +306,9 @@ export default function VoicePage() {
       {/* D. 倉庫 */}
       <WarehouseSection />
 
+      {/* E. 学習 */}
+      <LearningSection projects={projects} channelId={channelId} onAdopted={(s) => setSamples(s)} />
+
       {/* 書き手に渡る形 */}
       <section className="mb-8 rounded-2xl border border-gray-200 bg-white p-5">
         <div className="flex items-center gap-3 mb-2">
@@ -437,6 +442,113 @@ function WarehouseSection() {
             </div>
           );
         })}
+      </div>
+    </section>
+  );
+}
+
+// E. 学習係（段7）。合格台本の信号（主信号＝維持率の落ち位置とオーナー修正率。LINEは副信号）を区間→型に帰属させて集計する。
+// 10本未満では型別の結論を出さない（参考値と表示し、台帳への書き戻しは止める）。同じ直しが2本続いたルール候補と、未採用の声の候補を自動で出す。
+function LearningSection({ projects, channelId, onAdopted }: { projects: ScriptProject[]; channelId: string; onAdopted: (samples: VoiceSample[]) => void }) {
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const withSignals = projects.filter((p) => p.signals && (p.signals.intro30 || p.signals.avgViewPct || p.signals.views));
+  const med = useMemo(() => signalMedians(projects), [projects]);
+  const types = useMemo(() => typeStats(projects), [projects]);
+  const sections = useMemo(() => sectionStats(projects), [projects]);
+  const rules = useMemo(() => repeatedRuleCandidates(projects), [projects]);
+  const voices = useMemo(() => pendingVoiceCandidates(projects), [projects]);
+  const due = projects.filter((p) => signalsDue(p) === "due");
+  const enough = withSignals.length >= MIN_PROJECTS_FOR_TYPE_CONCLUSION;
+  const cmp = (v?: number, m?: number | null) => (typeof v !== "number" || m === null || m === undefined ? "" : v > m ? "text-emerald-700" : v < m ? "text-rose-700" : "");
+  const fmt = (v?: number | null, unit = "") => (typeof v === "number" ? `${v}${unit}` : "—");
+  const writeBack = async () => {
+    if (!enough) return;
+    setBusy(true);
+    try {
+      let n = 0;
+      for (const ts of types.filter((x) => x.uses >= 3)) {
+        const heads = new Map<string, string>();
+        for (const p of projects) for (const r of p.designSheet?.timeline || []) if (r.typeHead && r.bankId) heads.set(r.typeHead, r.bankId);
+        const bankId = heads.get(ts.head); if (!bankId) continue;
+        const metric = `修正率${ts.editRate ?? "—"}%（${ts.uses}回）・落ち位置の一致${ts.dropHits}/${ts.dropChecked}`;
+        await fetch("/api/bank-ledger", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "upsert", key: `${bankId}|${ts.head}`, fields: { metric, metricKind: "実測" } }) });
+        n += 1;
+      }
+      setMsg(`${n}型の実測を台帳に書き戻しました`);
+    } finally { setBusy(false); }
+  };
+  const adoptRule = (r: { title: string; content: string; category: string }) => { addPattern({ category: r.category, title: r.title, content: r.content, channelId }); void pushSharedSettings(); setMsg(`「${r.title}」をパターンライブラリに入れました`); };
+  const adoptVoice = async (v: { slot: string; text: string; projectId: string; project: string }) => {
+    const r = await fetch("/api/voice", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channelId, action: "adoptSample", sample: { slot: v.slot, text: v.text, projectId: v.projectId, projectTitle: v.project } }) });
+    const d = await r.json();
+    if (d.error) { setMsg(d.error); return; }
+    onAdopted(d.samples); setMsg(`「${v.slot}の声」を採用しました`);
+  };
+  return (
+    <section className="mb-8 rounded-2xl border border-gray-200 bg-white p-5">
+      <div className="flex items-center gap-3 mb-2 flex-wrap">
+        <h2 className="text-lg font-bold">E. 学習（合格{projects.length}本・数字あり{withSignals.length}本）</h2>
+        <span className="text-xs text-gray-500">主信号＝維持率の落ち位置とオーナーの修正率。LINEは副信号。{MIN_PROJECTS_FOR_TYPE_CONCLUSION}本未満では型別の結論を出さない</span>
+        {due.length > 0 && <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">公開7日後の入力待ち {due.length}本（{due.slice(0, 2).map((p) => p.title).join("／")}）</span>}
+      </div>
+      {msg && <p className="text-xs text-emerald-700 mb-2">{msg} <button onClick={() => setMsg("")} className="underline">閉じる</button></p>}
+
+      {/* 直近10本の数字 */}
+      <div className="overflow-x-auto mb-4">
+        <table className="w-full text-xs border-collapse min-w-[640px]">
+          <thead><tr className="text-gray-500 border-b border-gray-100"><th className="text-left py-1 pr-2 font-medium">企画（直近10本）</th><th className="text-right py-1 px-2 font-medium">冒頭30秒</th><th className="text-right py-1 px-2 font-medium">平均視聴率</th><th className="text-right py-1 px-2 font-medium">落ち位置</th><th className="text-right py-1 px-2 font-medium">コメント率</th><th className="text-right py-1 px-2 font-medium">LINE登録率</th></tr></thead>
+          <tbody>
+            <tr className="bg-gray-50 font-bold"><td className="py-1 pr-2">中央値（{med.n}本）</td><td className="text-right px-2">{fmt(med.intro30, "%")}</td><td className="text-right px-2">{fmt(med.avgViewPct, "%")}</td><td className="text-right px-2">—</td><td className="text-right px-2">{fmt(med.commentRate, "%")}</td><td className="text-right px-2">{fmt(med.lineRate, "%")}</td></tr>
+            {projects.slice(0, 10).map((p) => { const r = signalRow(p); return (
+              <tr key={p.id} className="border-b border-dashed border-gray-100"><td className="py-1 pr-2 text-gray-700 truncate max-w-[22rem]">{p.title}</td><td className={`text-right px-2 ${cmp(r.intro30, med.intro30)}`}>{fmt(r.intro30, "%")}</td><td className={`text-right px-2 ${cmp(r.avgViewPct, med.avgViewPct)}`}>{fmt(r.avgViewPct, "%")}</td><td className="text-right px-2">{fmt(r.dropAt, "%")}</td><td className={`text-right px-2 ${cmp(r.commentRate, med.commentRate)}`}>{fmt(r.commentRate, "%")}</td><td className={`text-right px-2 ${cmp(r.lineRate, med.lineRate)}`}>{fmt(r.lineRate, "%")}</td></tr>
+            ); })}
+            {projects.length === 0 && <tr><td colSpan={6} className="py-2 text-gray-400">合格した企画がまだありません</td></tr>}
+          </tbody>
+        </table>
+        <p className="text-[11px] text-gray-400 mt-1">数字は添削部屋（合格後）の「公開後の数字」から。緑＝中央値より上、赤＝下。</p>
+      </div>
+
+      {/* 型ごとの実測 */}
+      <div className="grid md:grid-cols-2 gap-4 mb-4">
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            <p className="text-sm font-bold text-gray-800">型ごとの実測（{types.length}型）</p>
+            {!enough && <span className="text-[11px] px-2 py-0.5 rounded bg-amber-50 text-amber-800">数字あり{withSignals.length}本。{MIN_PROJECTS_FOR_TYPE_CONCLUSION}本未満＝参考値</span>}
+            <button onClick={writeBack} disabled={!enough || busy} title={enough ? "使用3回以上の型の実測を台帳に書く" : `${MIN_PROJECTS_FOR_TYPE_CONCLUSION}本に達すると書き戻せます`} className="ml-auto text-[11px] px-2 py-1 rounded-lg border border-gray-200 disabled:opacity-40">台帳に書き戻す（実測）</button>
+          </div>
+          <div className="max-h-72 overflow-y-auto rounded-lg border border-gray-100">
+            <table className="w-full text-xs border-collapse">
+              <thead><tr className="text-gray-500 border-b border-gray-100"><th className="text-left py-1 px-2 font-medium">型</th><th className="text-right py-1 px-2 font-medium">使用</th><th className="text-right py-1 px-2 font-medium">修正率</th><th className="text-right py-1 px-2 font-medium">落ち一致</th></tr></thead>
+              <tbody>{types.map((x) => <tr key={x.head} className="border-b border-dashed border-gray-100"><td className="py-1 px-2 text-gray-700">{x.head}</td><td className="text-right px-2">{x.uses}</td><td className={`text-right px-2 ${x.editRate !== null && x.editRate >= 50 ? "text-rose-700" : ""}`}>{fmt(x.editRate, "%")}</td><td className="text-right px-2">{x.dropChecked ? `${x.dropHits}/${x.dropChecked}` : "—"}</td></tr>)}{types.length === 0 && <tr><td colSpan={4} className="py-2 px-2 text-gray-400">設計書つきで合格した企画から溜まります</td></tr>}</tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <p className="text-sm font-bold text-gray-800 mb-1">区間ごとの修正率（書き手がいつも崩す場所）</p>
+          <div className="max-h-72 overflow-y-auto rounded-lg border border-gray-100">
+            <table className="w-full text-xs border-collapse">
+              <thead><tr className="text-gray-500 border-b border-gray-100"><th className="text-left py-1 px-2 font-medium">区間</th><th className="text-right py-1 px-2 font-medium">本数</th><th className="text-right py-1 px-2 font-medium">修正率</th><th className="text-right py-1 px-2 font-medium">落ち一致</th></tr></thead>
+              <tbody>{sections.map((x) => <tr key={x.section} className="border-b border-dashed border-gray-100"><td className="py-1 px-2 text-gray-700">{x.section}</td><td className="text-right px-2">{x.uses}</td><td className={`text-right px-2 ${x.editRate !== null && x.editRate >= 50 ? "text-rose-700" : ""}`}>{fmt(x.editRate, "%")}</td><td className="text-right px-2">{x.dropHits || "—"}</td></tr>)}{sections.length === 0 && <tr><td colSpan={4} className="py-2 px-2 text-gray-400">—</td></tr>}</tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* 自動提案 */}
+      <div className="grid md:grid-cols-2 gap-4">
+        <div className="rounded-lg border border-violet-100 bg-violet-50/40 p-3">
+          <p className="text-sm font-bold text-violet-900 mb-1">ルール候補（同じ直しが2本続いたもの {rules.length}件）</p>
+          {rules.length === 0 ? <p className="text-xs text-gray-400">合格時の仕分けで「ルール」にした直しが、続く2本で似ていると出ます</p> : rules.map((r, i) => (
+            <div key={i} className="text-xs mb-2"><p className="font-medium text-gray-800">【{r.title}】<span className="text-gray-400 font-normal">（{r.projects.join("・")}）</span></p><p className="text-gray-700">{r.content}</p><button onClick={() => adoptRule(r)} className="mt-1 px-2 py-0.5 rounded border border-violet-300 bg-white text-violet-900">パターンライブラリに入れる</button></div>
+          ))}
+        </div>
+        <div className="rounded-lg border border-sky-100 bg-sky-50/40 p-3">
+          <p className="text-sm font-bold text-sky-900 mb-1">声の候補（仕分けで「声」にしたが未採用 {voices.length}件）</p>
+          {voices.length === 0 ? <p className="text-xs text-gray-400">—</p> : voices.map((v, i) => (
+            <div key={i} className="text-xs mb-2"><p className="text-gray-800">{v.text.slice(0, 160)}</p><p className="text-gray-400">{v.project}・{v.slot}{v.reason ? `・${v.reason}` : ""}</p><button onClick={() => adoptVoice(v)} className="mt-1 px-2 py-0.5 rounded border border-sky-300 bg-white text-sky-900">{v.slot}の声に採用</button></div>
+          ))}
+        </div>
       </div>
     </section>
   );
