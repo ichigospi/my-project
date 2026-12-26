@@ -421,7 +421,10 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
           skeleton: project.structureProposal.concept, cardPlan: project.cardPlan,
           channelProfile: getProfileByChannel(project.channelId || ""),
           essence: main?.essence ?? null, patterns, styleSamples, targetChars,
-          stealPlan: project.stealPlan?.approvedAt ? project.stealPlan : null,
+          stealPlan: project.stealPlan && (project.stealPlan.approvedAt || project.designSheet?.writerApprovedAt) ? project.stealPlan : null,
+          // 設計書（面A。ライターOK済み）と、面B（サーバー側でチャンネルから読む）
+          designSheet: project.designSheet?.writerApprovedAt ? project.designSheet : null,
+          channelId: project.channelId || "",
           ctaExamples: extractCtaExamples(getAnalyses(), { limit: 8 }),
           instruction: preset?.prompt || "",
           aiApiKey, aiModel: getAiModel("generate"),
