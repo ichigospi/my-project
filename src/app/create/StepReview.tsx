@@ -23,6 +23,9 @@ import { paraDiff, diffStats, inlineDiff } from "@/lib/para-diff";
 import { formatDesignSheetForDiscussion, SHEET_FIXED_CONSTRAINTS } from "@/lib/design-sheet";
 import { QC_BLACKLIST } from "@/lib/qc-blacklist";
 import FingerprintTable from "@/components/FingerprintTable";
+import { sectionEditStats } from "@/lib/para-map";
+import { signalsDue } from "@/lib/learning";
+import type { ProjectSignals } from "@/lib/project-store";
 import { VOICE_SLOTS, type VoiceSlot } from "@/lib/voice-types";
 import type { EditTriageItem, ParaDiffRowLike } from "@/lib/project-store";
 
@@ -297,9 +300,12 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
     if (result === "approved") {
       // 計測（段0）: オーナーが書き換えた段落数（提出原文と完成台本の段落差分）
       const metrics: ProjectMetrics = { ...(project.metrics || {}), ownerChangedParas: cmpStats.changed + cmpStats.removed + cmpStats.added, ownerTotalParas: cmpRows.filter((r) => r.kind !== "added").length };
+      // 段落↔区間の後付け（段7）: 提出原文の段落を設計書の行に当て、区間ごとの修正数を残す（型への帰属の元）
+      const sectionEdits = project.designSheet ? sectionEditStats(cmpRows, project.designSheet, submitted) : undefined;
       const approvedProject: ScriptProject = {
         ...project,
         metrics,
+        ...(sectionEdits ? { sectionEdits } : {}),
         thumbTelop: telop,
         thumbDesignUrl: designUrl,
         scriptReviewStatus: "approved",
@@ -1049,6 +1055,9 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
       {project.scriptReviewStatus === "approved" && (
         <EditTriagePanel project={project} onUpdate={onUpdate} rows={cmpRows} />
       )}
+      {project.scriptReviewStatus === "approved" && (
+        <SignalsBox project={project} onUpdate={onUpdate} />
+      )}
 
       {/* テロップ見出し（タロットの合格台本のみ）: 画面右上に出す「N枚目　何を占っているか」 */}
       {project.scriptReviewStatus === "approved" && project.style === "tarot" && (
@@ -1295,6 +1304,45 @@ function EditTriagePanel({ project, onUpdate, rows }: { project: ScriptProject; 
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// 公開後の信号の入力（段7）。手入力は3項目に絞る: 冒頭30秒の維持率／平均視聴率／最大の落ち位置（%）。再生数・コメント・LINE登録は任意。
+// 公開7日後に「入力時期」のバッジが出る。数字は直近10本の中央値と比べて「声と型」の学習欄に出る
+function SignalsBox({ project, onUpdate }: { project: ScriptProject; onUpdate: (p: ScriptProject) => void }) {
+  const s: ProjectSignals = project.signals || {};
+  const [draft, setDraft] = useState<ProjectSignals>(s);
+  const due = signalsDue(project);
+  const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
+  const save = () => { onUpdate({ ...project, signals: { ...draft, enteredAt: (draft.intro30 || draft.avgViewPct || draft.dropAt || draft.views) ? new Date().toISOString() : draft.enteredAt } }); pushSharedSettings(); };
+  const field = (label: string, key: keyof ProjectSignals, placeholder: string, unit?: string) => (
+    <label className="text-xs text-gray-600">
+      {label}
+      <div className="flex items-center gap-1">
+        <input type="number" value={typeof draft[key] === "number" ? String(draft[key]) : ""} onChange={(e) => setDraft({ ...draft, [key]: num(e.target.value) })} placeholder={placeholder} className="w-24 px-2 py-1 rounded border border-gray-200 text-sm" />
+        {unit && <span className="text-gray-400">{unit}</span>}
+      </div>
+    </label>
+  );
+  return (
+    <div className="mt-4 rounded-xl border border-sky-200 bg-white p-4">
+      <div className="flex items-center gap-2 mb-2 flex-wrap">
+        <p className="text-sm font-bold text-gray-800">📈 公開後の数字（主信号3つ）</p>
+        {due === "due" && <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">公開7日後です。入力時期</span>}
+        {due === "entered" && <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">入力済み{s.enteredAt ? `・${new Date(s.enteredAt).toLocaleDateString("ja-JP")}` : ""}</span>}
+        <span className="text-[11px] text-gray-500">YouTube Studio の値をそのまま。落ち位置は維持率グラフで一番落ちた所の位置（%）</span>
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="text-xs text-gray-600">公開日<div><input type="date" value={draft.publishedAt ? draft.publishedAt.slice(0, 10) : ""} onChange={(e) => setDraft({ ...draft, publishedAt: e.target.value ? new Date(e.target.value).toISOString() : undefined })} className="px-2 py-1 rounded border border-gray-200 text-sm" /></div></label>
+        {field("冒頭30秒の維持率", "intro30", "例: 72", "%")}
+        {field("平均視聴率", "avgViewPct", "例: 38", "%")}
+        {field("最大の落ち位置", "dropAt", "例: 45", "%")}
+        {field("再生数", "views", "例: 12000")}
+        {field("コメント数", "comments", "例: 85")}
+        {field("LINE友だち追加数（この動画の経路）", "lineAdds", "例: 40")}
+        <button onClick={save} className="px-3 py-1.5 rounded-lg bg-sky-600 text-white text-sm font-bold">保存</button>
+      </div>
     </div>
   );
 }
