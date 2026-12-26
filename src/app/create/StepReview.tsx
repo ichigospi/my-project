@@ -22,6 +22,9 @@ import TarotCardGallery from "@/components/TarotCardGallery";
 import { paraDiff, diffStats, inlineDiff } from "@/lib/para-diff";
 import { formatDesignSheetForDiscussion, SHEET_FIXED_CONSTRAINTS } from "@/lib/design-sheet";
 import { QC_BLACKLIST } from "@/lib/qc-blacklist";
+import FingerprintTable from "@/components/FingerprintTable";
+import { VOICE_SLOTS, type VoiceSlot } from "@/lib/voice-types";
+import type { EditTriageItem, ParaDiffRowLike } from "@/lib/project-store";
 
 function textHash(s: string): string {
   let h = 0;
@@ -638,6 +641,9 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
         const hasDiff = cmpStats.changed + cmpStats.removed + cmpStats.added > 0;
         return (
         <div className="mb-6">
+          <div className="mb-3">
+            <FingerprintTable columns={[{ label: "元台本", text: refScripts[0]?.transcript || "" }, { label: "提出原文", text: submitted }, { label: "完成台本", text: reviewed }]} />
+          </div>
           <div className="flex items-center gap-3 mb-2 text-xs text-gray-500 flex-wrap">
             <span>全{cmpRows.length}行</span>
             <span className="inline-flex items-center gap-1"><span className="inline-block w-3 h-3 rounded bg-amber-100 border border-amber-300" />書き換え {cmpStats.changed}</span>
@@ -1040,6 +1046,9 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
           ✅ 合格済み。添削後の台本が最終稿として反映されています
         </div>
       )}
+      {project.scriptReviewStatus === "approved" && (
+        <EditTriagePanel project={project} onUpdate={onUpdate} rows={cmpRows} />
+      )}
 
       {/* テロップ見出し（タロットの合格台本のみ）: 画面右上に出す「N枚目　何を占っているか」 */}
       {project.scriptReviewStatus === "approved" && project.style === "tarot" && (
@@ -1189,6 +1198,101 @@ function LeftoverTickets({ project, onUpdate }: { project: ScriptProject; onUpda
         <div className="flex gap-2 items-center pt-2 border-t border-gray-100">
           <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="設計の段階で直すこと（約束・1行目・導線・層）を1行" className="flex-1 text-sm px-3 py-1.5 rounded-lg border border-violet-200" />
           <button onClick={returnDesign} disabled={!note.trim()} className="text-sm px-3 py-1.5 rounded-lg bg-violet-700 text-white disabled:opacity-40">設計に差し戻す</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 合格時の直しの仕分け（段5）。オーナーが書き換えた段落を一覧にし、AIが「声／ルール／この回だけ」の候補を付ける。
+// 既定は「この回だけ」。チェックしたものだけ、声は「声と型」の見本へ、ルールは追加ルール提案へ入る。1回だけ出す。
+function EditTriagePanel({ project, onUpdate, rows }: { project: ScriptProject; onUpdate: (p: ScriptProject) => void; rows: ParaDiffRowLike[] }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [open, setOpen] = useState(!project.editTriage?.doneAt);
+  const changed = rows.map((r, i) => ({ i, r })).filter(({ r }) => r.kind === "changed" || r.kind === "added");
+  const triage = project.editTriage;
+  const items: EditTriageItem[] = triage?.items || changed.map(({ i, r }) => ({ index: i + 1, before: r.left, after: r.right, kind: "この回だけ" as const }));
+  const save = (next: EditTriageItem[], extra?: Partial<ScriptProject>) => { onUpdate({ ...project, ...(extra || {}), editTriage: { at: triage?.at || new Date().toISOString(), items: next, doneAt: triage?.doneAt } }); pushSharedSettings(); };
+  const classify = async () => {
+    const aiApiKey = getApiKey("ai_api_key");
+    if (!aiApiKey) { setErr("AI APIキーを設定してください"); return; }
+    setBusy(true); setErr("");
+    try {
+      const res = await fetch("/api/script/classify-edits", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pairs: items.map((it) => ({ index: it.index, before: it.before, after: it.after })), aiApiKey, aiModel: getAiModel("check") }) });
+      const d = await res.json();
+      if (d.error) { setErr(d.error); return; }
+      const byIdx = new Map<number, { kind: EditTriageItem["kind"]; reason: string; slot?: string; ruleTitle?: string; ruleContent?: string; category?: string }>();
+      for (const c of (d.classes || []) as { index: number; kind: EditTriageItem["kind"]; reason: string; slot?: string; ruleTitle?: string; ruleContent?: string; category?: string }[]) byIdx.set(c.index, c);
+      save(items.map((it) => { const c = byIdx.get(it.index); return c ? { ...it, kind: c.kind, reason: c.reason, slot: c.slot, ruleTitle: c.ruleTitle, ruleContent: c.ruleContent, category: c.category } : it; }));
+    } catch { setErr("仕分けに失敗しました"); }
+    finally { setBusy(false); }
+  };
+  const setKind = (index: number, kind: EditTriageItem["kind"]) => save(items.map((it) => (it.index === index ? { ...it, kind } : it)));
+  const setSlot = (index: number, slot: string) => save(items.map((it) => (it.index === index ? { ...it, slot } : it)));
+  const apply = async () => {
+    setBusy(true); setErr("");
+    try {
+      const next = [...items];
+      const proposals = [...(project.ruleProposals || [])];
+      for (const it of next) {
+        if (it.applied || it.kind === "この回だけ") continue;
+        if (it.kind === "声") {
+          const slot = (VOICE_SLOTS.includes(it.slot as VoiceSlot) ? it.slot : "言い当て") as VoiceSlot;
+          const r = await fetch("/api/voice", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channelId: project.channelId || "", action: "adoptSample", sample: { slot, text: it.after, projectId: project.id, projectTitle: project.title } }) });
+          const d = await r.json();
+          if (d.error) { setErr(`声の見本（${slot}）: ${d.error}`); continue; }
+          it.applied = true;
+        } else if (it.kind === "ルール") {
+          proposals.push({ id: `rp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, category: normalizeCategory(it.category || "その他"), title: it.ruleTitle || `添削から: 段落${it.index}`, content: it.ruleContent || `前「${it.before.slice(0, 60)}」→後「${it.after.slice(0, 60)}」の形を守る`, reason: it.reason || "合格時の直しから", status: "proposed", createdAt: new Date().toISOString() });
+          it.applied = true;
+        }
+      }
+      onUpdate({ ...project, ruleProposals: proposals, editTriage: { at: triage?.at || new Date().toISOString(), items: next, doneAt: new Date().toISOString() } });
+      pushSharedSettings();
+      setOpen(false);
+    } finally { setBusy(false); }
+  };
+  if (changed.length === 0) return null;
+  const nVoice = items.filter((it) => it.kind === "声" && !it.applied).length;
+  const nRule = items.filter((it) => it.kind === "ルール" && !it.applied).length;
+  return (
+    <div className="mt-4 rounded-xl border border-emerald-200 bg-white">
+      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center gap-2 px-4 py-2 text-left">
+        <span className="text-sm font-bold text-gray-800">🗂 今回の直しの仕分け（{changed.length}段落）</span>
+        <span className="text-[11px] text-gray-500">声は「声の見本」へ、ルールは「追加ルール提案」へ。既定は「この回だけ」</span>
+        {triage?.doneAt && <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">仕分け済み</span>}
+        <span className="ml-auto text-xs text-gray-400">{open ? "▲" : "▼"}</span>
+      </button>
+      {open && (
+        <div className="px-4 pb-4">
+          {err && <p className="text-xs text-red-700 mb-2">{err}</p>}
+          <div className="flex gap-2 mb-2">
+            <button onClick={classify} disabled={busy} className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-40">{busy ? "読んでいます…" : "AIに候補を付けさせる"}</button>
+            <button onClick={apply} disabled={busy || (nVoice + nRule === 0)} className="text-xs px-3 py-1.5 rounded-lg bg-emerald-600 text-white disabled:opacity-40">チェックしたものを反映（声{nVoice}・ルール{nRule}）</button>
+          </div>
+          <div className="space-y-2 max-h-[480px] overflow-y-auto">
+            {items.map((it) => (
+              <div key={it.index} className={`rounded-lg border p-2 text-xs ${it.applied ? "border-emerald-200 bg-emerald-50/40" : "border-gray-100"}`}>
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  <span className="text-gray-400">段落{it.index}</span>
+                  {(["この回だけ", "声", "ルール"] as const).map((k) => (
+                    <label key={k} className={`px-2 py-0.5 rounded border cursor-pointer ${it.kind === k ? (k === "声" ? "bg-sky-100 border-sky-300 text-sky-900" : k === "ルール" ? "bg-violet-100 border-violet-300 text-violet-900" : "bg-gray-100 border-gray-300 text-gray-800") : "border-gray-200 text-gray-500"}`}>
+                      <input type="radio" name={`tri-${it.index}`} className="hidden" checked={it.kind === k} onChange={() => setKind(it.index, k)} disabled={!!it.applied} />{k}
+                    </label>
+                  ))}
+                  {it.kind === "声" && !it.applied && (
+                    <select value={it.slot || "言い当て"} onChange={(e) => setSlot(it.index, e.target.value)} className="px-1.5 py-0.5 rounded border border-sky-200 bg-white">{VOICE_SLOTS.map((s) => <option key={s} value={s}>{s}の声</option>)}</select>
+                  )}
+                  {it.applied && <span className="text-emerald-700">反映済み</span>}
+                  {it.reason && <span className="text-gray-500">— {it.reason}</span>}
+                </div>
+                {it.before && <p className="text-gray-400 line-through">{it.before.slice(0, 160)}</p>}
+                <p className="text-gray-800">{it.after.slice(0, 220)}</p>
+                {it.kind === "ルール" && it.ruleContent && <p className="text-violet-800 mt-0.5">ルール案: {it.ruleTitle ? `【${it.ruleTitle}】` : ""}{it.ruleContent}</p>}
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

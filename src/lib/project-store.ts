@@ -72,6 +72,10 @@ export interface TicketLog {
   rewriteCandidate?: { start: number; end: number; before: string; after: string; brief: string; createdAt: string };
   designReturn?: { at: string; by: "検査" | "owner" | "writer"; note: string; resolvedAt?: string };
 }
+// 合格時の直しの仕分け（段5）: オーナーが書き換えた段落を 声／ルール／この回だけ に分け、声は見本候補、ルールは追加ルール提案へ
+export interface EditTriageItem { index: number; before: string; after: string; kind: "声" | "ルール" | "この回だけ"; reason?: string; slot?: string; ruleTitle?: string; ruleContent?: string; category?: string; applied?: boolean }
+export interface EditTriage { at: string; items: EditTriageItem[]; doneAt?: string }
+export type ParaDiffRowLike = { kind: "same" | "changed" | "removed" | "added"; left: string; right: string };
 export const emptyTicket = (): TicketLog => ({ states: {}, rewriteCount: 0, recheckCount: 0, designReturnCount: 0, lockedParas: [] });
 export const WALL_COUNT_DEFINITION = "壁打ち1回＝オーナーが修正指示を返した往復1回（タップの確認は数えない）";
 export function wallCount(m?: ProjectMetrics): number { return (m?.rejectCount || 0) + (m?.wallManual || 0); }
@@ -273,6 +277,7 @@ export interface ScriptProject {
   typeTagsAt?: string;
   designSheet?: import("./design-sheet").DesignSheet; // 設計書 面A（段3。ライターが唯一読むもの。OKで骨組み・台本へ）
   ticket?: TicketLog;                    // 票の処理と回数（段4）
+  editTriage?: EditTriage;               // 合格時の直しの仕分け（段5）
   replaceLog?: ReplaceLogEntry[];        // 直近の生成・修正でかかった表記の自動置換
   // タロットの2段階骨組み: カードリーディング部分の抽象ロジック（確認・編集後に具体展開）
   abstractLogic?: string;
