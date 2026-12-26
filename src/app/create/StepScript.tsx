@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { locateFirst, canLocate, type TextRange } from "@/lib/locate";
 import HighlightText from "@/components/HighlightText";
 import { getApiKey } from "@/lib/channel-store";
@@ -24,6 +24,8 @@ import { parseSkeletonSections } from "@/lib/skeleton-chars";
 import type { ScriptProject, TelopLine, Genre, Style, QualityCheckResult, QualityCheckCategory, QualityCheckItem, QualityComparisonRow, ProofreadItem, ProofreadResult } from "@/lib/project-store";
 import { isProofreadPassed, PROOFREAD_MAX_UNNATURAL, type ReplaceLogEntry } from "@/lib/project-store";
 import { buildTicket, isRewriteScope } from "@/lib/qc-ticket";
+import { emptyTicket, type TicketLog, type TicketItemState } from "@/lib/project-store";
+import { splitParagraphs } from "@/lib/paragraph-edit";
 import { formatReplaceLog } from "@/lib/auto-replace";
 
 // 簡易ハッシュ（チェック時の台本と現在の台本が一致するか判定用）
@@ -142,6 +144,108 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
   const [addingCard, setAddingCard] = useState<number | null>(null);
   const [revisionSummary, setRevisionSummary] = useState("");
   const [patchNotice, setPatchNotice] = useState(""); // 部分修正に入れなかった「書き直し」の指摘
+  // --- 票の3つの出口（段4）: 局所＝AIに直す／自分で直す、書き直し＝区間を白紙から（上限1回・2本比較）、設計＝設計書に差し戻す（1企画1回）
+  const ticket: TicketLog = project.ticket || emptyTicket();
+  const setTicket = (patch: Partial<TicketLog>, extra?: Partial<ScriptProject>) => { onUpdate({ ...project, ...(extra || {}), ticket: { ...ticket, ...patch } }); pushSharedSettings(); };
+  const ticketKey = (cat: string, name: string) => `${cat}|${name}`;
+  const setTicketState = (key: string, s: Partial<TicketItemState>) => setTicket({ states: { ...ticket.states, [key]: { ...(ticket.states[key] || {}), ...s, at: new Date().toISOString() } } });
+  const autoCheckRef = useRef(false);                          // 生成・採用の直後に検査を自動で回す
+  const setAutoCheck = (v: boolean) => { autoCheckRef.current = v; };
+  const [rewriteDraft, setRewriteDraft] = useState<{ key: string; start: number; end: number; brief: string; feel: string } | null>(null);
+  const [rewriteBusy, setRewriteBusy] = useState(false);
+  const editStartRef = useRef<string>("");                      // 手直しの前の台本（ロック対象の段落を割り出す）
+  const findParagraph = (quote?: string): number => {
+    if (!quote) return 0;
+    const n = (s: string) => s.replace(/\s+/g, "");
+    const q = n(quote).slice(0, 40);
+    const paras = splitParagraphs(project.generatedScript || "");
+    const i = paras.findIndex((p) => n(p).includes(q));
+    return i >= 0 ? i + 1 : 0;
+  };
+  // 票の出口: AIに直す（その指摘だけを最小差分で）
+  const ticketFixByAi = async (cat: string, item: QualityCheckItem) => {
+    const key = ticketKey(cat, item.name);
+    const note = `以下の指摘箇所「だけ」を最小差分で修正してください。このリストに無い箇所は1文字たりとも変えないこと。\n\n【${cat} - ${item.name}】\n  該当: ${item.quote || "(引用なし)"}\n  問題: ${item.comment}${item.rule ? `\n  根拠: ${item.rule}` : ""}\n  修正案: ${item.fix || item.suggestion || ""}`;
+    setTicketState(key, { action: "ai" });
+    await handleRevise(note);
+    setTicketState(key, { action: "ai", done: true });
+  };
+  // 票の出口: 書き直し（区間を白紙から。上限1回）
+  const openRewrite = (cat: string, item: QualityCheckItem) => {
+    const key = ticketKey(cat, item.name);
+    const p = findParagraph(item.quote) || findParagraph(item.comment);
+    const total = splitParagraphs(project.generatedScript || "").length;
+    const start = p || 1, end = Math.min(total, (p || 1) + 1);
+    const row = project.designSheet?.timeline.find((r) => item.name.includes(r.section) || (item.quote && r.say && item.quote.includes(r.say.slice(0, 12))));
+    setRewriteDraft({ key, start, end, brief: `${item.name}: ${item.comment}${item.fix ? `\n何を変えるか: ${item.fix}` : ""}`.slice(0, 1200), feel: row?.feel || "" });
+    setTicketState(key, { action: "self" });
+  };
+  const runRewrite = async () => {
+    if (!rewriteDraft || !project.generatedScript) return;
+    if (ticket.rewriteCount >= 1) { setError("書き直しは1企画1回までです。同じ指摘が残るなら「設計に戻す」で設計書から直します"); return; }
+    const aiApiKey = getApiKey("ai_api_key");
+    if (!aiApiKey) { setError("AI APIキーを設定してください"); return; }
+    setRewriteBusy(true); setError("");
+    try {
+      const res = await fetch("/api/script/rewrite-section", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ script: project.generatedScript, start: rewriteDraft.start, end: rewriteDraft.end, brief: rewriteDraft.brief, feel: rewriteDraft.feel, channelId: project.channelId || "", aiApiKey, aiModel: getAiModel("generate") }) });
+      const d = await res.json();
+      if (d.error) { setError(d.error); return; }
+      const paras = splitParagraphs(project.generatedScript);
+      const before = paras.slice(rewriteDraft.start - 1, rewriteDraft.end).join("\n\n");
+      setTicket({ rewriteCount: ticket.rewriteCount + 1, rewriteCandidate: { start: rewriteDraft.start, end: rewriteDraft.end, before, after: String(d.text), brief: rewriteDraft.brief, createdAt: new Date().toISOString() } });
+      if (d.warn) setPatchNotice(`書き直し案: ${d.warn}`);
+    } catch { setError("書き直しに失敗しました"); }
+    finally { setRewriteBusy(false); }
+  };
+  const pickRewrite = (useAfter: boolean) => {
+    const c = ticket.rewriteCandidate;
+    if (!c) return;
+    if (useAfter && project.generatedScript) {
+      const paras = splitParagraphs(project.generatedScript);
+      const cur = paras.slice(c.start - 1, c.end).join("\n\n");
+      if (cur.replace(/\s+/g, "") !== c.before.replace(/\s+/g, "")) { setError("書き直し案を作った後に台本が変わっています。もう一度、区間を確かめてください"); return; }
+      const next = [...paras.slice(0, c.start - 1), ...splitParagraphs(c.after), ...paras.slice(c.end)].join("\n\n");
+      setScriptHistory((prev) => [...prev, project.generatedScript]);
+      const states = { ...ticket.states };
+      if (rewriteDraft?.key) states[rewriteDraft.key] = { ...(states[rewriteDraft.key] || {}), action: "self", done: true, at: new Date().toISOString() };
+      setTicket({ rewriteCandidate: undefined, states }, { generatedScript: next, scriptSegments: resyncSegments(project.scriptSegments, next), qualityCheckResult: undefined, proofreadResult: undefined });
+      setAutoCheck(true);
+    } else {
+      setTicket({ rewriteCandidate: undefined });
+    }
+    setRewriteDraft(null);
+  };
+  // 票の出口: 設計差し戻し（1企画1回。2回目はオーナー判断）
+  const returnToDesign = (note: string) => {
+    if (!project.designSheet) { setError("この企画には設計書がありません（設計書がある企画だけ差し戻せます）"); return; }
+    if (ticket.designReturnCount >= 1) { setError("設計差し戻しは1企画1回までです。2回目はオーナー判断になります（添削部屋か壁打ちで相談してください）"); return; }
+    if (!confirm("設計書に差し戻します。設計書の「この設計で生成する」が外れ、選抜係が理由を反映した版を作ります。よろしいですか？")) return;
+    setTicket({ designReturnCount: ticket.designReturnCount + 1, designReturn: { at: new Date().toISOString(), by: "検査", note } }, { designSheet: { ...project.designSheet, writerApprovedAt: undefined, notes: [...project.designSheet.notes, { at: new Date().toISOString(), by: "writer", note: `検査から差し戻し: ${note.slice(0, 120)}` }] } });
+    setPatchNotice("設計書に差し戻しました。「構成提案」の設計書パネルで、理由を反映した版を作ってから生成し直してください");
+  };
+  // 必須の票で未処理のもの（提出の条件）
+  const unresolvedRequired = (): { key: string; name: string }[] => {
+    const r = project.qualityCheckResult;
+    if (!r) return [];
+    const out: { key: string; name: string }[] = [];
+    for (const c of r.categories) for (const it of c.items) {
+      if (it.status !== "fail" && it.label !== "必須") continue;
+      if (it.status === "pass") continue;
+      const st = ticket.states[ticketKey(c.name, it.name)];
+      if (st?.done || st?.action === "objection") continue;
+      out.push({ key: ticketKey(c.name, it.name), name: it.name });
+    }
+    return out;
+  };
+  // 生成・採用の直後に検査を自動で回す
+  useEffect(() => {
+    if (!autoCheckRef.current || !project.generatedScript || checkingQuality || generating) return;
+    autoCheckRef.current = false;
+    const timer = setTimeout(() => { void handleQualityCheck(); }, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.generatedScript]);
   const [scriptHistory, setScriptHistory] = useState<string[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -463,6 +567,7 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
       onUpdate({ ...project, cardPlan, generatedScript: String(data.script), status: "completed", scriptSegments: undefined, splitCount: 1, qualityCheckResult: undefined, proofreadResult: undefined, replaceLog: Array.isArray(data.replaceLog) ? (data.replaceLog as ReplaceLogEntry[]) : [] });
       pushSharedSettings();
       if (data.consistencySummary) setRevisionSummary(`【整合編集（生成直後の自動）】\n${data.consistencySummary}`);
+      setAutoCheck(true); // 検査は生成完了で自動実行
       if (mismatch.length) setError(`⚠ カードが指定と食い違っています（${mismatch.join("／")}）。「再生成」するか、該当箇所を修正指示で直してください`);
     } catch { setError("台本生成に失敗しました"); }
     finally { setGenerating(false); }
@@ -678,7 +783,7 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
       const res = await fetch("/api/script/revise", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ script: project.generatedScript, revisionNote: note, referenceAnalyses, aiApiKey, aiModel: getAiModel("generate"), ...(project.style === "tarot" ? { mode: "paragraph" } : {}) }),
+        body: JSON.stringify({ script: project.generatedScript, revisionNote: note, referenceAnalyses, aiApiKey, aiModel: getAiModel("generate"), lockedParagraphs: (project.ticket?.lockedParas || []), ...(project.style === "tarot" ? { mode: "paragraph" } : {}) }),
       });
       const data = await res.json();
       if (data.error) { setError(data.error); }
@@ -931,7 +1036,10 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
       const nWarn = allItems.filter((it) => it.status === "warn").length;
       const m0 = project.metrics || {};
       const metrics = { ...m0, qcRuns: (m0.qcRuns || 0) + 1, ...(m0.firstQcAt ? {} : { firstQcAt: new Date().toISOString(), firstQcFail: nFail, firstQcWarn: nWarn }) };
-      onUpdate({ ...project, qualityCheckResult: result, metrics });
+      // 票を受けた後の再検査の回数（台本が変わっていれば1回と数える。2回で打ち切り）
+      const t0 = project.ticket || emptyTicket();
+      const recheck = prev && prev.scriptHash !== newHash && Object.keys(t0.states).length > 0 ? t0.recheckCount + 1 : t0.recheckCount;
+      onUpdate({ ...project, qualityCheckResult: result, metrics, ticket: { ...t0, recheckCount: recheck } });
       setShowQualityDetail(true);
       pushSharedSettings();
     } catch {
@@ -1043,6 +1151,17 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
 
   const handleSubmitForReview = () => {
     if (!project.generatedScript?.trim()) { setError("台本がありません"); return; }
+    // 票の条件: 必須の指摘がすべて「直した／異議」になるまで提出できない。再検査2回で打ち切り、残りは異議扱いにして添削部屋へ渡す
+    const left = unresolvedRequired();
+    if (left.length && ticket.recheckCount < 2) {
+      alert(`必須の票が${left.length}件、未処理です。「AIに直す」「自分で直す」か「異議」を付けてから提出してください:\n${left.map((x) => "・" + x.name).join("\n")}\n（再検査が2回に達すると、残りは異議扱いで提出できます。今${ticket.recheckCount}回）`);
+      return;
+    }
+    if (left.length) {
+      const states = { ...ticket.states };
+      for (const x of left) states[x.key] = { ...(states[x.key] || {}), action: "objection", objection: states[x.key]?.objection || "再検査2回で打ち切り（残票）", at: new Date().toISOString() };
+      onUpdate({ ...project, ticket: { ...ticket, states } });
+    }
     const blockers = submitBlockers();
     const msg = blockers.length === 0
       ? "提出前チェックは両方クリアしています。台本を添削部屋に提出しますか？（進捗が「台本添削待ち」になります）"
@@ -1691,7 +1810,17 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
               ) : (
               <textarea value={project.generatedScript}
                 onChange={(e) => onUpdate({ ...project, generatedScript: e.target.value, scriptSegments: resyncSegments(project.scriptSegments, e.target.value) })}
-                onBlur={() => pushSharedSettings()}
+                onFocus={() => { editStartRef.current = project.generatedScript || ""; }}
+                onBlur={() => {
+                  // 手で直した段落はロック（AIの部分修正が触らない）。元に無い段落＝書き換えた段落
+                  const beforeSet = new Set(splitParagraphs(editStartRef.current).map((p) => p.replace(/\s+/g, "")));
+                  const nowParas = splitParagraphs(project.generatedScript || "");
+                  const changed = nowParas.filter((p) => !beforeSet.has(p.replace(/\s+/g, "")));
+                  const nowSet = new Set(nowParas.map((p) => p.replace(/\s+/g, "")));
+                  const kept = (project.ticket?.lockedParas || []).filter((p) => nowSet.has(p.replace(/\s+/g, "")));
+                  if (changed.length || kept.length !== (project.ticket?.lockedParas || []).length) setTicket({ lockedParas: Array.from(new Set([...kept, ...changed])).slice(-40) });
+                  else pushSharedSettings();
+                }}
                 rows={20} className="w-full text-sm leading-7 outline-none resize-y" />
               )}
             </div>
@@ -1820,6 +1949,7 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
 
           {/* 全体の品質チェック（分割が未完了の間は混乱を避けるため隠す） */}
           {((project.splitCount || 1) <= 1 || (project.scriptSegments?.length || 0) >= plannedTotalParts()) ? (
+            <>
             <QualityCheckPanel
               project={project}
               onUpdate={onUpdate}
@@ -1832,7 +1962,48 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
               onLocate={locateInScript}
               excludedFixes={mainExcludedFixes}
               onToggleExclude={(key) => setMainExcludedFixes((p) => ({ ...p, [key]: !p[key] }))}
+              ticket={ticket}
+              onTicketAi={ticketFixByAi}
+              onTicketSelf={(cat, it) => { const k = ticketKey(cat, it.name); const st = ticket.states[k]; setTicketState(k, { action: "self", done: !(st?.action === "self" && st?.done) }); }}
+              onTicketObjection={(cat, it) => { const k = ticketKey(cat, it.name); const v = prompt("異議の理由を1行（合格時にオーナーへまとめて届きます）", ticket.states[k]?.objection || ""); if (v !== null) setTicketState(k, { action: "objection", objection: v.trim() || "異議" }); }}
+              onTicketRewrite={openRewrite}
+              onTicketDesign={(cat, it) => returnToDesign(`${cat} - ${it.name}: ${it.comment}`)}
+              busyRevise={revising}
             />
+          {/* 書き直し（区間を白紙から）。上限1回。案ができたら元と並べて選ぶ */}
+          {rewriteDraft && !ticket.rewriteCandidate && (
+            <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50/50 p-4">
+              <p className="text-sm font-bold text-rose-900 mb-2">✍️ 区間を書き直す（部分修正ではなく、白紙から言い直す。{ticket.rewriteCount >= 1 ? "この企画の書き直しは使い切りました" : "残り1回"}）</p>
+              {(() => { const total = splitParagraphs(project.generatedScript || "").length; const sel = "text-sm px-2 py-1 rounded border border-rose-200 bg-white"; return (
+                <div className="flex flex-wrap items-center gap-2 text-sm mb-2">
+                  <span>段落</span>
+                  <select value={rewriteDraft.start} onChange={(e) => setRewriteDraft({ ...rewriteDraft, start: Number(e.target.value), end: Math.max(Number(e.target.value), rewriteDraft.end) })} className={sel}>{Array.from({ length: total }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select>
+                  <span>〜</span>
+                  <select value={rewriteDraft.end} onChange={(e) => setRewriteDraft({ ...rewriteDraft, end: Number(e.target.value) })} className={sel}>{Array.from({ length: total }, (_, i) => <option key={i} value={i + 1} disabled={i + 1 < rewriteDraft.start}>{i + 1}</option>)}</select>
+                  <span className="text-xs text-gray-500">（最大8段落）</span>
+                </div>
+              ); })()}
+              <p className="text-xs text-gray-600 mb-1">書き手に渡すのは「何が壊れているか」と「見終わった心の声」だけです（ルール文は渡しません）</p>
+              <textarea value={rewriteDraft.brief} onChange={(e) => setRewriteDraft({ ...rewriteDraft, brief: e.target.value })} rows={3} className="w-full text-sm px-3 py-2 rounded-lg border border-rose-200 bg-white mb-1" />
+              <input value={rewriteDraft.feel} onChange={(e) => setRewriteDraft({ ...rewriteDraft, feel: e.target.value })} placeholder="見終わった心の声（任意。設計書の行から自動で入ることがあります）" className="w-full text-sm px-3 py-2 rounded-lg border border-rose-200 bg-white mb-2" />
+              <div className="flex gap-2">
+                <button onClick={runRewrite} disabled={rewriteBusy || ticket.rewriteCount >= 1 || rewriteDraft.end - rewriteDraft.start > 7} className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-bold disabled:opacity-40">{rewriteBusy ? "書き直しています…" : "書き直し案を作る"}</button>
+                <button onClick={() => setRewriteDraft(null)} className="px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm">やめる</button>
+                {ticket.rewriteCount >= 1 && <span className="text-xs text-rose-800 self-center">同じ指摘が残るなら「設計に戻す」へ（設計書から直します）</span>}
+              </div>
+            </div>
+          )}
+          {ticket.rewriteCandidate && (
+            <div className="mt-3 rounded-xl border border-rose-300 bg-white p-4">
+              <p className="text-sm font-bold text-rose-900 mb-1">2本を並べて選ぶ（段落{ticket.rewriteCandidate.start}〜{ticket.rewriteCandidate.end}）{project.designSheet?.needsOwner && !project.designSheet.ownerApprovedAt ? <span className="ml-2 text-xs font-normal text-amber-800">要確認の企画です。迷ったらオーナーに選んでもらってください</span> : null}</p>
+              <p className="text-xs text-gray-500 mb-2">指摘: {ticket.rewriteCandidate.brief.slice(0, 160)}</p>
+              <div className="grid md:grid-cols-2 gap-3">
+                <div className="rounded-lg border border-gray-200 p-3"><p className="text-xs font-bold text-gray-500 mb-1">A. 元のまま（{ticket.rewriteCandidate.before.replace(/\s/g, "").length}字）</p><p className="text-sm whitespace-pre-wrap leading-6 max-h-72 overflow-y-auto">{ticket.rewriteCandidate.before}</p><button onClick={() => pickRewrite(false)} className="mt-2 text-sm px-3 py-1.5 rounded-lg border border-gray-300 hover:bg-gray-50">Aを残す</button></div>
+                <div className="rounded-lg border border-rose-300 bg-rose-50/40 p-3"><p className="text-xs font-bold text-rose-700 mb-1">B. 書き直し案（{ticket.rewriteCandidate.after.replace(/\s/g, "").length}字）</p><p className="text-sm whitespace-pre-wrap leading-6 max-h-72 overflow-y-auto">{ticket.rewriteCandidate.after}</p><button onClick={() => pickRewrite(true)} className="mt-2 text-sm px-3 py-1.5 rounded-lg bg-rose-600 text-white hover:bg-rose-700">Bを採用（採用後に検査を自動で回します）</button></div>
+              </div>
+            </div>
+          )}
+            </>
           ) : (
             <p className="text-xs text-gray-400">※ 全体の品質チェックは全パート生成後に表示されます（今は各パートごとのチェックを使ってください）。</p>
           )}
@@ -2041,7 +2212,15 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
 
 function QualityCheckPanel({
   project, onUpdate, checking, showDetail, onToggleDetail, onCheck, onApplyFix, currentScriptHash, excludedFixes, onToggleExclude, onLocate,
+  ticket, onTicketAi, onTicketSelf, onTicketObjection, onTicketRewrite, onTicketDesign, busyRevise,
 }: {
+  ticket?: TicketLog;
+  onTicketAi?: (cat: string, item: QualityCheckItem) => void;
+  onTicketSelf?: (cat: string, item: QualityCheckItem) => void;
+  onTicketObjection?: (cat: string, item: QualityCheckItem) => void;
+  onTicketRewrite?: (cat: string, item: QualityCheckItem) => void;
+  onTicketDesign?: (cat: string, item: QualityCheckItem) => void;
+  busyRevise?: boolean;
   project: ScriptProject;
   onUpdate: (p: ScriptProject) => void;
   checking: boolean;
@@ -2274,10 +2453,31 @@ function QualityCheckPanel({
                           {row.item.scope === "書き直し" ? "何を変えるか: " : "直し例: "}{row.item.fix || row.item.suggestion}
                         </p>
                       )}
-                      {onLocate && canLocate(row.item.quote || row.item.comment) && (
-                        <button onClick={() => onLocate(row.item.quote || row.item.comment)}
-                          className="ml-6 mt-1 text-[11px] px-2 py-0.5 rounded border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100">📍 該当箇所を見る</button>
-                      )}
+                      <div className="ml-6 mt-1 flex flex-wrap items-center gap-1.5">
+                        {onLocate && canLocate(row.item.quote || row.item.comment) && (
+                          <button onClick={() => onLocate(row.item.quote || row.item.comment)}
+                            className="text-[11px] px-2 py-0.5 rounded border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100">📍 該当箇所</button>
+                        )}
+                        {(() => {
+                          const st = ticket?.states[`${row.cat}|${row.item.name}`];
+                          const done = !!st?.done;
+                          const obj = st?.action === "objection";
+                          const scope = row.item.scope || "局所";
+                          const b = "text-[11px] px-2 py-0.5 rounded border";
+                          return (
+                            <>
+                              {done && <span className={`${b} border-emerald-300 bg-emerald-50 text-emerald-800`}>✓ 直した{st?.action === "ai" ? "（AI）" : ""}</span>}
+                              {obj && <span className={`${b} border-gray-300 bg-gray-50 text-gray-700`} title={st?.objection}>異議: {(st?.objection || "").slice(0, 24)}</span>}
+                              {!done && !obj && scope === "局所" && onTicketAi && <button onClick={() => onTicketAi(row.cat, row.item)} disabled={busyRevise} className={`${b} border-blue-300 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-40`}>AIに直す</button>}
+                              {!obj && scope === "局所" && onTicketSelf && <button onClick={() => onTicketSelf(row.cat, row.item)} className={`${b} ${done && st?.action === "self" ? "border-gray-200 text-gray-500" : "border-gray-300 bg-white text-gray-800 hover:bg-gray-50"}`}>{done && st?.action === "self" ? "直したを取り消す" : "自分で直した"}</button>}
+                              {!done && !obj && scope === "書き直し" && onTicketRewrite && <button onClick={() => onTicketRewrite(row.cat, row.item)} className={`${b} border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100`}>区間を書き直す</button>}
+                              {!done && !obj && scope === "書き直し" && onTicketSelf && <button onClick={() => onTicketSelf(row.cat, row.item)} className={`${b} border-gray-300 bg-white text-gray-800 hover:bg-gray-50`}>自分で直した</button>}
+                              {!done && !obj && (scope === "設計" || (scope === "書き直し" && (ticket?.rewriteCount || 0) >= 1)) && onTicketDesign && <button onClick={() => onTicketDesign(row.cat, row.item)} className={`${b} border-violet-300 bg-violet-50 text-violet-800 hover:bg-violet-100`}>設計に戻す</button>}
+                              {!obj && onTicketObjection && <button onClick={() => onTicketObjection(row.cat, row.item)} className={`${b} border-gray-200 bg-white text-gray-600 hover:bg-gray-50`}>異議</button>}
+                            </>
+                          );
+                        })()}
+                      </div>
                     </li>
                   ))}
                 </ol>

@@ -1541,6 +1541,17 @@ ${p.content}`;
 
           {/* Step 3（タロット以外は Step 1）: 台本の骨組み */}
           <div className={`rounded-2xl border-2 p-5 shadow-sm ${step3Done ? "border-emerald-300 bg-emerald-50/60" : (isTarot ? step2Done : true) ? "border-emerald-400 bg-emerald-50/60" : "border-gray-200 bg-gray-50"}`}>
+            {isTarot && project.ticket?.designReturn && !project.ticket.designReturn.resolvedAt && (
+              <div className="mb-3 rounded-xl border border-violet-300 bg-violet-50 p-4">
+                <p className="text-sm font-bold text-violet-900">↩ 設計への差し戻し（{project.ticket.designReturn.by === "owner" ? "オーナーから" : project.ticket.designReturn.by === "検査" ? "検査から" : "ライターから"}・{new Date(project.ticket.designReturn.at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}）</p>
+                <p className="text-sm text-violet-900 mt-1 whitespace-pre-wrap">{project.ticket.designReturn.note}</p>
+                <div className="flex gap-2 mt-2">
+                  <button onClick={() => { const note = `設計差し戻しの理由: ${project.ticket!.designReturn!.note}`; onUpdate({ ...project, ticket: { ...project.ticket!, designReturn: { ...project.ticket!.designReturn!, resolvedAt: new Date().toISOString() } } }); void generateDesignSheet(note); }} disabled={sheetBusy}
+                    className="text-sm px-3 py-2 rounded-lg bg-violet-700 text-white font-bold disabled:opacity-40">{sheetBusy ? "選抜係が作っています…" : "この理由で設計書を作り直す"}</button>
+                  <button onClick={() => onUpdate({ ...project, ticket: { ...project.ticket!, designReturn: { ...project.ticket!.designReturn!, resolvedAt: new Date().toISOString() } } })} className="text-sm px-3 py-2 rounded-lg border border-violet-300 bg-white text-violet-900">理由を読んだ（作り直さない）</button>
+                </div>
+              </div>
+            )}
             {isTarot && project.cardPlan?.slots?.length ? (
               <div className="mb-4">
                 <DesignSheetPanel sheet={project.designSheet || null} projectId={project.id} channelId={project.channelId || ""} busy={sheetBusy} error={sheetError}

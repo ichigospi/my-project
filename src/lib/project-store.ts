@@ -61,6 +61,18 @@ export interface ProjectMetrics {
   lineEntryName?: string;    // LINE公式の友だち追加経路の名前（動画ごとに分ける。URLは概要欄、QRは書き出し前に焼き込む）
   lineQrBaked?: boolean;     // 書き出し前にQRを焼き込んだ
 }
+// 票の処理（段4）: 指摘ごとに「AIに直す／自分で直す／異議」を記録し、書き直し・再検査・設計差し戻しの回数を数える
+export interface TicketItemState { action?: "ai" | "self" | "objection"; done?: boolean; objection?: string; ownerVerdict?: "accept" | "reject"; at?: string }
+export interface TicketLog {
+  states: Record<string, TicketItemState>;  // key = `${カテゴリ名}|${項目名}`
+  rewriteCount: number;                      // 区間の書き直しの回数（上限1）
+  recheckCount: number;                      // 票を受けてからの再検査の回数（2回で打ち切り。残りは異議扱い）
+  designReturnCount: number;                 // 設計差し戻しの回数（1企画1回。2回目はオーナー判断）
+  lockedParas: string[];                     // ライターが手で直した段落（AIは触らない）
+  rewriteCandidate?: { start: number; end: number; before: string; after: string; brief: string; createdAt: string };
+  designReturn?: { at: string; by: "検査" | "owner" | "writer"; note: string; resolvedAt?: string };
+}
+export const emptyTicket = (): TicketLog => ({ states: {}, rewriteCount: 0, recheckCount: 0, designReturnCount: 0, lockedParas: [] });
 export const WALL_COUNT_DEFINITION = "壁打ち1回＝オーナーが修正指示を返した往復1回（タップの確認は数えない）";
 export function wallCount(m?: ProjectMetrics): number { return (m?.rejectCount || 0) + (m?.wallManual || 0); }
 
@@ -260,6 +272,7 @@ export interface ScriptProject {
   typeTags?: import("./voice-types").TypeTag[]; // 合格台本の型タグ（段2。設計書の実文と「初めて使う型」の判定に使う）
   typeTagsAt?: string;
   designSheet?: import("./design-sheet").DesignSheet; // 設計書 面A（段3。ライターが唯一読むもの。OKで骨組み・台本へ）
+  ticket?: TicketLog;                    // 票の処理と回数（段4）
   replaceLog?: ReplaceLogEntry[];        // 直近の生成・修正でかかった表記の自動置換
   // タロットの2段階骨組み: カードリーディング部分の抽象ロジック（確認・編集後に具体展開）
   abstractLogic?: string;
