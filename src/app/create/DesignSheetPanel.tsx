@@ -210,6 +210,20 @@ export default function DesignSheetPanel({ sheet, projectId, channelId, busy, er
                     </select>
                   </label>
                 </div>
+                {sheet.timeline.some((r) => r.typeHead) && (
+                  <div className="text-xs">
+                    <p className="text-amber-900 mb-1">今回使う型（「使わない」を押すと倉庫に記録され、2回続くと休眠。下の「直す」で作り直してください）</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {sheet.timeline.filter((r) => r.typeHead).map((r, i) => (
+                        <span key={i} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-amber-200">
+                          <span>{r.typeHead}</span>
+                          <button onClick={async () => { if (!confirm(`型「${r.typeHead}」を今回は使わない、と倉庫に記録しますか？`)) return; await fetch("/api/bank-ledger", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "ownerRemoved", key: `${r.bankId || ""}|${r.typeHead}` }) }).catch(() => {}); setNote((n) => (n ? `${n}／` : "") + `型「${r.typeHead}」は使わない（別の型に）`); }}
+                            className="text-amber-700 hover:text-rose-700" title="この型は使わない">✕</button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-2 items-center">
                   <button onClick={onOwnerApprove} disabled={!ownerReady || ownerOk} className="px-3 py-2 rounded-lg bg-amber-600 text-white text-sm font-bold disabled:opacity-40">{ownerOk ? "確認済み" : "3点OK（ライターに渡す）"}</button>
                   <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="直す点を1行（選抜係に戻す）" className="flex-1 min-w-[240px] text-sm px-3 py-2 rounded-lg border border-amber-200 bg-white" />

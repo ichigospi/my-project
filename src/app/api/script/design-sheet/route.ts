@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { callAi } from "@/lib/ai-call";
 import { getScriptBanks, bankItemHead } from "@/lib/tarot-draw";
+import { mergedBanks, recordOffer, ledgerKey } from "@/lib/bank-ledger";
 import { formatEssenceForPrompt, type ScriptEssence } from "@/lib/script-analysis-store";
 import { formatStealPlanForPrompt, type StealPlan } from "@/lib/steal-plan";
 import { loadFormRules, loadVoiceSamples } from "@/lib/voice-store";
@@ -48,26 +49,31 @@ export async function POST(request: NextRequest) {
     const [rules, samples] = await Promise.all([loadFormRules(channelId), loadVoiceSamples(channelId)]);
     const sideB = formatSideBForPrompt(rules, samples);
 
-    // 機械フィルタ: 枠ごとに候補を絞る（直近3本で使った型は外す。抽選済み・実文ありを先に）
+    // 機械フィルタ: 枠ごとに候補を絞る（直近3本で使った型・休眠・承認待ちは外す。抽選済み・実文ありを先に）。倉庫＝コードの型＋台帳（ユーザー追加）
     const banks = getScriptBanks();
+    const store = await mergedBanks().catch(() => [] as Awaited<ReturnType<typeof mergedBanks>>);
     const sampleOf = new Map<string, TypeSample[]>();
     for (const s of typeSamples) { const arr = sampleOf.get(s.head) || []; if (arr.length < 2) arr.push(s); sampleOf.set(s.head, arr); }
+    const offeredKeys: string[] = [];
     const candidateText = (Object.keys(SLOT_BANKS) as SheetSlot[]).filter((s) => SLOT_BANKS[s].length).map((slot) => {
-      const items: { head: string; desc: string; bankId: string; drawn: boolean; sample?: TypeSample }[] = [];
+      const items: { head: string; desc: string; bankId: string; drawn: boolean; sample?: TypeSample; purpose?: string; quote?: string }[] = [];
       for (const bid of SLOT_BANKS[slot]) {
-        const b = banks.find((x) => x.id === bid);
+        const b = store.find((x) => x.id === bid);
         if (!b) continue;
         for (const it of b.items) {
-          const head = bankItemHead(it);
-          if (!head || recentTypeHeads.includes(head)) continue;
+          const head = it.head;
+          const st = it.entry?.status || "active";
+          if (!head || st !== "active" || recentTypeHeads.includes(head)) continue;
           if (items.some((x) => x.head === head)) continue;
-          const desc = it.slice(head.length).replace(/\s+/g, " ").trim().slice(0, 90);
-          items.push({ head, desc, bankId: bid, drawn: drawSpec.includes(head), sample: sampleOf.get(head)?.[0] });
+          const desc = it.text.slice(head.length).replace(/\s+/g, " ").trim().slice(0, 90);
+          items.push({ head, desc, bankId: bid, drawn: drawSpec.includes(head), sample: sampleOf.get(head)?.[0], purpose: it.entry?.purpose, quote: it.entry?.sourceQuote });
         }
       }
       items.sort((a, b) => Number(b.drawn) - Number(a.drawn) || Number(!!b.sample) - Number(!!a.sample));
       const cap = slot === "自由" ? 14 : 8;
-      return `■ ${slot}\n${items.slice(0, cap).map((x) => `- [${x.bankId}] ${x.head}${x.drawn ? "（抽選済み）" : ""}: ${x.desc}${x.sample ? `\n    実文: 「${x.sample.quote}」（${x.sample.title || "合格台本"}）` : ""}`).join("\n")}`;
+      const picked = items.slice(0, cap);
+      for (const x of picked) offeredKeys.push(ledgerKey(x.bankId, x.head));
+      return `■ ${slot}\n${picked.map((x) => `- [${x.bankId}] ${x.head}${x.drawn ? "（抽選済み）" : ""}: ${x.purpose ? `目的: ${x.purpose}／` : ""}${x.desc}${x.sample ? `\n    実文: 「${x.sample.quote}」（${x.sample.title || "合格台本"}）` : x.quote ? `\n    出どころ: 「${x.quote.slice(0, 120)}」` : ""}`).join("\n")}`;
     }).join("\n\n");
 
     const slotsText = slots.map((sl, i) => `${i + 1}枚目｜${sl.role || ""}｜${sl.card ? `${sl.card.name}（${sl.card.orientation}）` : "未"}｜伝えること: ${(sl.message || sl.content || "").replace(/\s+/g, " ").slice(0, 160)}${sl.meaning ? `｜正統な意味: ${sl.meaning.slice(0, 80)}` : ""}`).join("\n");
@@ -129,8 +135,11 @@ ${prevText}
 
     const sheet = normalizeDesignSheet(raw, { title: topic, targetChars, sourceOpening });
     // 型名の実在確認（候補に無い型名は落とす）
-    const validHeads = new Set(banks.flatMap((b) => b.items.map(bankItemHead)));
+    const validHeads = new Set([...banks.flatMap((b) => b.items.map(bankItemHead)), ...store.flatMap((b) => b.items.map((x) => x.head))]);
     for (const row of sheet.timeline) if (row.typeHead && !validHeads.has(row.typeHead)) { row.typeHead = undefined; row.bankId = undefined; }
+    // 台帳に「候補に上がった／選ばれた」を記録（休眠の判定に使う）
+    const chosenKeys = sheet.timeline.filter((r) => r.typeHead && r.bankId).map((r) => ledgerKey(r.bankId!, r.typeHead!));
+    await recordOffer(offeredKeys, chosenKeys).catch(() => {});
     if (previousSheet) { sheet.openingChosen = Math.min(previousSheet.openingChosen || 0, Math.max(0, sheet.openingOptions.length - 1)); sheet.notes = [...(previousSheet.notes || [])]; sheet.version = (previousSheet.version || 1) + 1; }
     if (note) sheet.notes.push({ at: new Date().toISOString(), by: "選抜係", note: `反映: ${note.slice(0, 200)}` });
     const { flags, needsOwner } = computeSheetFlags(sheet, { recentTypeHeads, knownTypeHeads, prevMainLayer });
