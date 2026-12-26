@@ -74,6 +74,9 @@ export default function StepFinal({ project, onUpdate }: { project: ScriptProjec
         </div>
       )}
 
+      {/* LINE流入の計測（段0）: 動画ごとに友だち追加経路を分ける。URLは概要欄、QRは書き出し前に焼き込む */}
+      <LineEntryBox project={project} onUpdate={onUpdate} />
+
       {/* 設定 */}
       <div className="flex flex-wrap items-end gap-4 mb-4 bg-gray-50 rounded-xl p-4 border border-gray-100">
         <label className="text-sm">
@@ -136,6 +139,42 @@ export default function StepFinal({ project, onUpdate }: { project: ScriptProjec
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+// 動画別のLINE流入経路（段0の運用）。LINE公式アカウントの「友だち追加経路」でこの名前の経路を作り、
+// 概要欄にはその経路URL、動画のQRは同じ経路のQRを書き出し前に焼き込む。登録数は経路ごとに読める
+function LineEntryBox({ project, onUpdate }: { project: ScriptProject; onUpdate: (p: ScriptProject) => void }) {
+  const m = project.metrics || {};
+  const suggested = (() => {
+    const d = new Date(project.createdAt || Date.now());
+    const ymd = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+    const slug = (project.title || "").replace(/[\s　、。！？!?「」『』【】（）()・]/g, "").slice(0, 10);
+    return `YT_${ymd}_${slug}`;
+  })();
+  const name = m.lineEntryName ?? "";
+  const set = (patch: Partial<typeof m>) => onUpdate({ ...project, metrics: { ...m, ...patch } });
+  return (
+    <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="text-sm">
+          <span className="block text-xs text-emerald-800 mb-1">LINE友だち追加経路の名前（この動画専用）</span>
+          <input value={name} onChange={(e) => set({ lineEntryName: e.target.value })} placeholder={suggested}
+            className="w-72 px-3 py-1.5 rounded-lg border border-emerald-200 text-sm bg-white" />
+        </label>
+        {!name && <button onClick={() => set({ lineEntryName: suggested })} className="text-xs px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-50">候補を入れる</button>}
+        {name && <button onClick={() => navigator.clipboard.writeText(name)} className="text-xs px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-50">名前をコピー</button>}
+        <label className="flex items-center gap-1.5 text-xs text-emerald-900 ml-auto">
+          <input type="checkbox" checked={!!m.lineQrBaked} onChange={(e) => set({ lineQrBaked: e.target.checked })} className="accent-emerald-600" />
+          この経路のQRを動画に焼き込んだ
+        </label>
+      </div>
+      <ol className="mt-2 text-[11px] text-emerald-900 space-y-0.5 list-decimal ml-4">
+        <li>LINE公式アカウント → 友だち追加ガイド → 「友だち追加経路」でこの名前の経路を作る</li>
+        <li>概要欄のURLはその経路のURL。動画内のQRも同じ経路のQR（書き出し前に差し替える）</li>
+        <li>公開7日後に、経路ごとの友だち追加数を見る（動画別の登録率＝追加数÷再生数）</li>
+      </ol>
     </div>
   );
 }

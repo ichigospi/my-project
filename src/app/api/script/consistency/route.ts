@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { applyNotationFixes } from "@/lib/auto-replace";
 import { runConsistencyPass } from "@/lib/consistency";
 import { buildTechniqueBrief } from "@/lib/tarot-norms";
 import { loadCustomBans } from "@/lib/custom-bans";
@@ -23,7 +24,8 @@ export async function POST(request: NextRequest) {
       customBans: await loadCustomBans().catch(() => []),
     });
     if (error) return NextResponse.json({ error }, { status: 500 });
-    return NextResponse.json({ script: result.script, summary, applied: result.applied.length, rejected: result.rejected.length, changes: result.applied.map((a) => ({ index: a.index, reason: a.reason, before: a.before, after: a.after })) });
+    const fixed = applyNotationFixes(result.script);
+    return NextResponse.json({ script: fixed.text, replaceLog: fixed.log, summary, applied: result.applied.length, rejected: result.rejected.length, changes: result.applied.map((a) => ({ index: a.index, reason: a.reason, before: a.before, after: a.after })) });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "整合編集に失敗しました" }, { status: 500 });
   }

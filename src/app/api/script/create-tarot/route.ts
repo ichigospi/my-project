@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { callAi } from "@/lib/ai-call";
 import { worldviewPromptBlock, scanWorldview, HOME_WORLDVIEW, skeletonForGeneration, normalizeFixedPhrases } from "@/lib/worldview";
+import { applyNotationFixes } from "@/lib/auto-replace";
 import { normalizeAiModel, parseAiSpec, geminiPreamble } from "@/lib/ai-model";
 import { extractCardsFromProse, extractDrawnCards, getCardImagery, getCardMeaning } from "@/lib/tarot-draw";
 import { formatSectionTargets, parseSkeletonSections } from "@/lib/skeleton-chars";
@@ -207,9 +208,12 @@ ${extra ? `\n【追加の指示（最優先）】\n${extra}\n` : ""}${feedback ?
         else consistencySummary = "（整合編集の結果はカードが崩れたため採用しませんでした）";
       } else consistencySummary = `（整合編集は実行できませんでした: ${c.error}）`;
     }
+    // 表記の自動置換（世界観語・決め台詞・グッドボタン・算用数字）。何を直したかはログで返し、画面に出す
+    const fixed = applyNotationFixes(normalizeFixedPhrases(finalScript));
     return {
-      script: normalizeFixedPhrases(finalScript),
-      rawScript: normalizeFixedPhrases(best.script),
+      script: fixed.text,
+      rawScript: applyNotationFixes(normalizeFixedPhrases(best.script)).text,
+      replaceLog: fixed.log,
       consistencySummary,
       chars: bodyChars(finalScript),
       targetChars,

@@ -16,7 +16,7 @@ import { getProfileByChannel, getAnalyses } from "@/lib/script-analysis-store";
 import { getApiKey } from "@/lib/channel-store";
 import { getAiModel } from "@/lib/ai-model";
 import type { ScriptProject, ReviewComment, RuleProposal, FbVideo, FbInstruction, ReviewLearn, ReviewSummary, ReviewSummaryItem } from "@/lib/project-store";
-import { getScriptHistory, loadScriptHistory } from "@/lib/project-store";
+import { getScriptHistory, loadScriptHistory, getProjects, wallCount, WALL_COUNT_DEFINITION, type ProjectMetrics } from "@/lib/project-store";
 import { HEADING_MAX, headingLength, headingsToList, renderScriptWithHeadings, type ScriptHeading } from "@/lib/script-headings";
 import TarotCardGallery from "@/components/TarotCardGallery";
 import { paraDiff, diffStats, inlineDiff } from "@/lib/para-diff";
@@ -290,8 +290,11 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
     const designUrl = thumbDesignUrl.trim();
     if (result === "approved" && !telop && !confirm("サムネテロップが未入力です。テロップなしのまま合格にしますか？")) return;
     if (result === "approved") {
+      // 計測（段0）: オーナーが書き換えた段落数（提出原文と完成台本の段落差分）
+      const metrics: ProjectMetrics = { ...(project.metrics || {}), ownerChangedParas: cmpStats.changed + cmpStats.removed + cmpStats.added, ownerTotalParas: cmpRows.filter((r) => r.kind !== "added").length };
       const approvedProject: ScriptProject = {
         ...project,
+        metrics,
         thumbTelop: telop,
         thumbDesignUrl: designUrl,
         scriptReviewStatus: "approved",
@@ -307,7 +310,8 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
       void learnFromReview(approvedProject).then((learned) => { if (learned) { latest = { ...latest, reviewLearn: learned }; onUpdate(latest); pushSharedSettings(); } });
       void generateHeadings(approvedProject).then((hs) => { if (hs) { latest = { ...latest, scriptHeadings: hs, scriptHeadingsAt: new Date().toISOString() }; onUpdate(latest); pushSharedSettings(); } });
     } else {
-      onUpdate({ ...project, thumbTelop: telop, thumbDesignUrl: designUrl, scriptReviewStatus: "rejected" });
+      // 計測（段0）: 再提出の依頼＝壁打ち1回
+      onUpdate({ ...project, thumbTelop: telop, thumbDesignUrl: designUrl, scriptReviewStatus: "rejected", metrics: { ...(project.metrics || {}), rejectCount: (project.metrics?.rejectCount || 0) + 1 } });
     }
     notifyEvent(result, {
       title: project.title, channelName: getProfileByChannel(project.channelId || "").channelName || "", channelId: project.channelId,
@@ -432,6 +436,9 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
       <p className="text-sm text-gray-500 mb-4">
         紫色＝オーナーが変更した箇所（クリックで変更前とコメントを表示）。変更箇所: {changedCount}件 / コメント: {comments.length}件
       </p>
+
+      {/* 計測（段0）: この企画の数字と、同チャンネルで合格した直近3本。設計を変えるたびに「壁打ちが減ったか」をここで比べる */}
+      <MetricsPanel project={project} onUpdate={onUpdate} />
 
       <div className={`grid gap-4 mb-6 items-start ${refScripts.length > 0 && tab !== "compare" ? "lg:grid-cols-2" : ""}`}>
         {/* 左: 添削対象の台本 */}
@@ -1074,6 +1081,48 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
         <p className="text-xs text-gray-500 mt-3">
           ※ライターはコメントを確認し、⑥台本出力に戻って修正→再度「台本を提出」してください（再提出すると差分がリセットされます）
         </p>
+      )}
+    </div>
+  );
+}
+
+// 計測パネル（段0）。壁打ちは「再提出を依頼」で自動加算、ツール外の壁打ちは手で足す
+function MetricsPanel({ project, onUpdate }: { project: ScriptProject; onUpdate: (p: ScriptProject) => void }) {
+  const [open, setOpen] = useState(false);
+  const m = project.metrics || {};
+  const recent = getProjects()
+    .filter((p) => p.id !== project.id && p.channelId === project.channelId && p.scriptReviewStatus === "approved")
+    .sort((a, b) => (b.approvedAt || b.updatedAt || "").localeCompare(a.approvedAt || a.updatedAt || ""))
+    .slice(0, 3);
+  const bump = (d: number) => onUpdate({ ...project, metrics: { ...m, wallManual: Math.max(0, (m.wallManual || 0) + d) } });
+  const ratio = (x?: ProjectMetrics) => (x?.ownerTotalParas ? `${Math.round(((x.ownerChangedParas || 0) / x.ownerTotalParas) * 100)}%` : "—");
+  const cell = "px-2 py-1 text-xs text-right tabular-nums";
+  return (
+    <div className="mb-4 rounded-xl border border-gray-200 bg-white">
+      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center gap-3 px-3 py-2 text-left">
+        <span className="text-sm font-bold text-gray-800">📏 計測</span>
+        <span className="text-xs text-gray-600">壁打ち {wallCount(m)}回（再提出{m.rejectCount || 0}＋ツール外{m.wallManual || 0}）・初回チェック 🔴{m.firstQcFail ?? "—"} 🟡{m.firstQcWarn ?? "—"}・チェック{m.qcRuns || 0}回・修正段落 {ratio(m)}</span>
+        <span className="ml-auto text-xs text-gray-400">{open ? "▲" : "▼ 直近3本と比べる"}</span>
+      </button>
+      {open && (
+        <div className="px-3 pb-3">
+          <p className="text-[11px] text-gray-500 mb-2">{WALL_COUNT_DEFINITION}。ツール外（チャット・Gemini）で修正指示を返したら、ここで足してください。</p>
+          <div className="flex items-center gap-2 mb-3">
+            <span className="text-xs text-gray-600">ツール外の壁打ち: {m.wallManual || 0}回</span>
+            <button onClick={() => bump(1)} className="text-xs px-2 py-0.5 rounded border border-gray-200 hover:bg-gray-50">＋1</button>
+            <button onClick={() => bump(-1)} className="text-xs px-2 py-0.5 rounded border border-gray-200 hover:bg-gray-50">−1</button>
+          </div>
+          <table className="w-full border-collapse">
+            <thead><tr className="text-[11px] text-gray-500 border-b border-gray-100"><th className="text-left px-2 py-1 font-medium">企画</th><th className={cell}>壁打ち</th><th className={cell}>初回🔴</th><th className={cell}>初回🟡</th><th className={cell}>チェック</th><th className={cell}>修正段落</th></tr></thead>
+            <tbody>
+              <tr className="bg-purple-50/40"><td className="px-2 py-1 text-xs font-medium text-gray-800 truncate max-w-[22rem]">この企画: {project.title}</td><td className={cell}>{wallCount(m)}</td><td className={cell}>{m.firstQcFail ?? "—"}</td><td className={cell}>{m.firstQcWarn ?? "—"}</td><td className={cell}>{m.qcRuns || 0}</td><td className={cell}>{ratio(m)}</td></tr>
+              {recent.map((p) => (
+                <tr key={p.id} className="border-t border-dashed border-gray-100"><td className="px-2 py-1 text-xs text-gray-600 truncate max-w-[22rem]">{p.title}</td><td className={cell}>{wallCount(p.metrics)}</td><td className={cell}>{p.metrics?.firstQcFail ?? "—"}</td><td className={cell}>{p.metrics?.firstQcWarn ?? "—"}</td><td className={cell}>{p.metrics?.qcRuns || 0}</td><td className={cell}>{ratio(p.metrics)}</td></tr>
+              ))}
+              {recent.length === 0 && <tr><td colSpan={6} className="px-2 py-2 text-xs text-gray-400">同チャンネルで合格した企画がまだありません（この設計で作った1本目から数字が溜まります）</td></tr>}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );
