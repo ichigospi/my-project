@@ -154,9 +154,14 @@ ${numberedParagraphs(paras)}
     // カード追加ガード: 明示の指示が無い限り、新しいカードが増える差し替えは落とす
     const allowCardAdd = /【カードを1枚追加】/.test(String(revisionNote || ""));
     const baseCards = new Set(countCardReveals(String(script)).cards);
-    const safeEdits = edits.filter((e) => allowCardAdd || countCardReveals(e.text).cards.every((c) => baseCards.has(c)));
+    // ロック: ライターが手で直した段落はAIが触らない（段4）
+    const normP = (s: string) => s.replace(/\s+/g, "");
+    const locked = new Set((Array.isArray(body.lockedParagraphs) ? (body.lockedParagraphs as string[]) : []).map(normP).filter(Boolean));
+    const lockedHits = edits.filter((e) => locked.has(normP(paras[e.index - 1] || "")));
+    const safeEdits = edits.filter((e) => !lockedHits.includes(e) && (allowCardAdd || countCardReveals(e.text).cards.every((c) => baseCards.has(c))));
     const result = applyParagraphEdits(String(script), safeEdits, { minKeepRatio: 0.6, allowDelete: false, minTotalRatio: 0.93 });
     let summary = summarizeApply(result);
+    if (lockedHits.length) summary += `\n🔒 ライターが手で直した段落${lockedHits.length}件（${lockedHits.map((e) => `段落${e.index}`).join("・")}）はAIが触らず、そのままにしました`;
     if (safeEdits.length < edits.length) summary += `\n⚠ 骨組みに無いカードを足す差し替え${edits.length - safeEdits.length}件は適用しませんでした`;
     const fixedP = applyNotationFixes(normalizeFixedPhrases(result.script));
     return NextResponse.json({ script: `${fixedP.text}\n\n---修正箇所---\n${summary}`, replaceLog: fixedP.log, applied: result.applied.length, unmatched: result.rejected.length, changes: result.applied.map((a) => ({ index: a.index, reason: a.reason, before: a.before, after: a.after })) });

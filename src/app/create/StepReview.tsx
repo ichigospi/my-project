@@ -1019,6 +1019,9 @@ export default function StepReview({ project, onUpdate }: { project: ScriptProje
           className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:border-accent" />
       </div>
 
+      {/* 残票（異議・未処理）: オーナーは採否だけ判断する。設計レベルの問題はここから設計に差し戻せる */}
+      <LeftoverTickets project={project} onUpdate={onUpdate} />
+
       {/* 判定ボタン */}
       {project.scriptReviewStatus !== "approved" && (
         <div className="flex flex-col sm:flex-row gap-3">
@@ -1129,6 +1132,63 @@ function MetricsPanel({ project, onUpdate }: { project: ScriptProject; onUpdate:
               {recent.length === 0 && <tr><td colSpan={6} className="px-2 py-2 text-xs text-gray-400">同チャンネルで合格した企画がまだありません（この設計で作った1本目から数字が溜まります）</td></tr>}
             </tbody>
           </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 残票（段4）。提出時に「異議」が付いた指摘と、再検査打ち切りで残った必須の指摘。オーナーは採用／却下だけ押す。
+function LeftoverTickets({ project, onUpdate }: { project: ScriptProject; onUpdate: (p: ScriptProject) => void }) {
+  const [note, setNote] = useState("");
+  const t = project.ticket;
+  const r = project.qualityCheckResult;
+  const rows: { key: string; cat: string; name: string; comment: string; objection: string; verdict?: "accept" | "reject" }[] = [];
+  if (t && r) for (const c of r.categories) for (const it of c.items) {
+    const key = `${c.name}|${it.name}`;
+    const st = t.states[key];
+    if (st?.action === "objection") rows.push({ key, cat: c.name, name: it.name, comment: it.comment, objection: st.objection || "異議", verdict: st.ownerVerdict });
+  }
+  const setVerdict = (key: string, v: "accept" | "reject") => {
+    if (!t) return;
+    onUpdate({ ...project, ticket: { ...t, states: { ...t.states, [key]: { ...(t.states[key] || {}), ownerVerdict: v } } } });
+    pushSharedSettings();
+  };
+  const returnDesign = () => {
+    if (!project.designSheet) { alert("この企画には設計書がありません"); return; }
+    if (!note.trim()) return;
+    const base = t || { states: {}, rewriteCount: 0, recheckCount: 0, designReturnCount: 0, lockedParas: [] };
+    if (!confirm("設計書に差し戻します（ライターの「この設計で生成する」が外れます）。よろしいですか？")) return;
+    onUpdate({ ...project, scriptReviewStatus: project.scriptReviewStatus === "approved" ? project.scriptReviewStatus : "rejected",
+      ticket: { ...base, designReturnCount: base.designReturnCount + 1, designReturn: { at: new Date().toISOString(), by: "owner", note: note.trim() } },
+      designSheet: { ...project.designSheet, writerApprovedAt: undefined, notes: [...project.designSheet.notes, { at: new Date().toISOString(), by: "owner", note: `添削部屋から差し戻し: ${note.trim().slice(0, 120)}` }] },
+      metrics: { ...(project.metrics || {}), rejectCount: (project.metrics?.rejectCount || 0) + 1 } });
+    setNote("");
+    pushSharedSettings();
+  };
+  if (rows.length === 0 && !project.designSheet) return null;
+  return (
+    <div className="mb-4 rounded-xl border border-gray-200 bg-white p-4">
+      <p className="text-sm font-bold text-gray-800 mb-1">🎫 残票（{rows.length}件）{t ? <span className="ml-2 text-[11px] font-normal text-gray-500">書き直し{t.rewriteCount}/1・再検査{t.recheckCount}/2・設計差し戻し{t.designReturnCount}/1</span> : null}</p>
+      {rows.length === 0 ? <p className="text-xs text-gray-400 mb-2">ライターからの異議・未処理の必須票はありません。</p> : (
+        <ul className="space-y-1.5 mb-2">
+          {rows.map((row) => (
+            <li key={row.key} className="text-sm border-t border-dashed border-gray-100 pt-1.5 first:border-0 first:pt-0">
+              <p className="font-medium text-gray-800">{row.name} <span className="text-[11px] text-gray-400">{row.cat}</span></p>
+              <p className="text-xs text-gray-500">{row.comment}</p>
+              <p className="text-xs text-gray-700">ライターの異議: {row.objection}</p>
+              <div className="flex gap-1.5 mt-1">
+                <button onClick={() => setVerdict(row.key, "accept")} className={`text-[11px] px-2 py-0.5 rounded border ${row.verdict === "accept" ? "bg-emerald-600 text-white border-emerald-600" : "border-emerald-300 bg-emerald-50 text-emerald-800"}`}>異議を認める（指摘を取り下げ）</button>
+                <button onClick={() => setVerdict(row.key, "reject")} className={`text-[11px] px-2 py-0.5 rounded border ${row.verdict === "reject" ? "bg-rose-600 text-white border-rose-600" : "border-rose-300 bg-rose-50 text-rose-800"}`}>直してもらう</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {project.designSheet && (
+        <div className="flex gap-2 items-center pt-2 border-t border-gray-100">
+          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="設計の段階で直すこと（約束・1行目・導線・層）を1行" className="flex-1 text-sm px-3 py-1.5 rounded-lg border border-violet-200" />
+          <button onClick={returnDesign} disabled={!note.trim()} className="text-sm px-3 py-1.5 rounded-lg bg-violet-700 text-white disabled:opacity-40">設計に差し戻す</button>
         </div>
       )}
     </div>
