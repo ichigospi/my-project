@@ -1,0 +1,314 @@
+"use client";
+
+// 声と型（面B＝変わらないもの）。段2の下準備:
+// A. 文の形を変えるルール（約10項目、悪い例→良い例つき。書き手が書く前に読む）
+// B. 声の見本（冒頭・言い当て・アドバイス・CTAの4枠。合格台本からAIが候補を出し、オーナーが採用。差し替え制）
+// C. 合格台本の型タグ付け（どの段落にどの型が使われたか。設計書の実文と「初めて使う型」の判定に使う）
+import { useEffect, useMemo, useState } from "react";
+import { useChannel } from "@/lib/channel-context";
+import { getApiKey } from "@/lib/channel-store";
+import { getAiModel } from "@/lib/ai-model";
+import { pullSharedSettings, pushSharedSettings } from "@/lib/shared-sync";
+import { getProjectsByChannel, saveProject, type ScriptProject } from "@/lib/project-store";
+import { VOICE_SLOTS, formatSideBForPrompt, type FormRule, type VoiceSample, type VoiceSlot, type TypeTag } from "@/lib/voice-types";
+import type { VoiceCandidate } from "@/app/api/script/voice-candidates/route";
+
+const approvedText = (p: ScriptProject) => p.reviewedScript || p.submittedScript || p.generatedScript || "";
+
+export default function VoicePage() {
+  const { activeChannel } = useChannel();
+  const channelId = activeChannel?.id || "";
+  const [rules, setRules] = useState<FormRule[]>([]);
+  const [samples, setSamples] = useState<VoiceSample[]>([]);
+  const [projects, setProjects] = useState<ScriptProject[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+
+  const reloadProjects = () => setProjects(getProjectsByChannel(channelId).filter((p) => p.scriptReviewStatus === "approved" && approvedText(p))
+    .sort((a, b) => (b.approvedAt || b.updatedAt || "").localeCompare(a.approvedAt || a.updatedAt || "")));
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      setLoading(true);
+      try {
+        await pullSharedSettings();
+        const r = await fetch(`/api/voice?channelId=${encodeURIComponent(channelId)}`);
+        const d = await r.json();
+        if (!alive) return;
+        if (d.error) setErr(d.error);
+        setRules(Array.isArray(d.rules) ? d.rules : []);
+        setSamples(Array.isArray(d.samples) ? d.samples : []);
+        reloadProjects();
+      } catch { if (alive) setErr("読み込みに失敗しました"); }
+      finally { if (alive) setLoading(false); }
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channelId]);
+
+  const post = async (body: Record<string, unknown>) => {
+    const r = await fetch("/api/voice", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channelId, ...body }) });
+    const d = await r.json();
+    if (d.error) throw new Error(d.error);
+    return d;
+  };
+  const flash = (s: string) => { setMsg(s); setTimeout(() => setMsg(""), 2500); };
+
+  // ---- A. ルール
+  const [rulesDirty, setRulesDirty] = useState(false);
+  const editRule = (id: string, patch: Partial<FormRule>) => { setRules((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r))); setRulesDirty(true); };
+  const addRule = () => { setRules((rs) => [...rs, { id: `fr${Date.now()}`, no: rs.length + 1, rule: "", bad: "", good: "", enabled: true }]); setRulesDirty(true); };
+  const removeRule = (id: string) => { if (!confirm("このルールを消しますか？")) return; setRules((rs) => rs.filter((r) => r.id !== id).map((r, i) => ({ ...r, no: i + 1 }))); setRulesDirty(true); };
+  const saveRules = async () => {
+    try { const d = await post({ action: "saveRules", rules }); setRules(d.rules); setRulesDirty(false); flash("ルールを保存しました"); }
+    catch (e) { setErr(e instanceof Error ? e.message : "保存に失敗"); }
+  };
+  const resetRules = async () => {
+    if (!confirm("初期値（アリサの11項目）に戻しますか？今の編集は消えます")) return;
+    try { const d = await post({ action: "resetRules" }); setRules(d.rules); setRulesDirty(false); flash("初期値に戻しました"); }
+    catch (e) { setErr(e instanceof Error ? e.message : "失敗"); }
+  };
+
+  // ---- B. 声の見本
+  const [cands, setCands] = useState<VoiceCandidate[]>([]);
+  const [candBusy, setCandBusy] = useState(false);
+  const [manual, setManual] = useState<{ slot: VoiceSlot; text: string }>({ slot: "冒頭", text: "" });
+  const runCandidates = async () => {
+    const aiApiKey = getApiKey("ai_api_key");
+    if (!aiApiKey) { setErr("AI APIキーを設定してください"); return; }
+    if (projects.length === 0) { setErr("合格した台本がありません"); return; }
+    setCandBusy(true); setErr("");
+    try {
+      const r = await fetch("/api/script/voice-candidates", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ aiApiKey, aiModel: getAiModel("check"), scripts: projects.slice(0, 5).map((p) => ({ id: p.id, title: p.title, text: approvedText(p) })) }) });
+      const d = await r.json();
+      if (d.error) { setErr(d.error); return; }
+      setCands(Array.isArray(d.candidates) ? d.candidates : []);
+      if (!d.candidates?.length) flash("候補が見つかりませんでした");
+    } catch { setErr("候補の抽出に失敗しました"); }
+    finally { setCandBusy(false); }
+  };
+  const adopt = async (s: { slot: VoiceSlot; text: string; projectId?: string; projectTitle?: string }) => {
+    try { const d = await post({ action: "adoptSample", sample: s }); setSamples(d.samples); flash(`「${s.slot}の声」を採用しました`); }
+    catch (e) { setErr(e instanceof Error ? e.message : "採用に失敗"); }
+  };
+  const removeSample = async (slot: VoiceSlot) => {
+    try { const d = await post({ action: "removeSample", slot }); setSamples(d.samples); }
+    catch (e) { setErr(e instanceof Error ? e.message : "失敗"); }
+  };
+
+  // ---- C. 型タグ付け
+  const [tagBusy, setTagBusy] = useState<string>("");
+  const [openProj, setOpenProj] = useState<string | null>(null);
+  const tagOne = async (p: ScriptProject) => {
+    const aiApiKey = getApiKey("ai_api_key");
+    if (!aiApiKey) { setErr("AI APIキーを設定してください"); return false; }
+    const r = await fetch("/api/script/tag-types", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ script: approvedText(p), aiApiKey, aiModel: getAiModel("check") }) });
+    const d = await r.json();
+    if (d.error) { setErr(`${p.title}: ${d.error}`); return false; }
+    saveProject({ ...p, typeTags: d.tags as TypeTag[], typeTagsAt: new Date().toISOString() });
+    return true;
+  };
+  const tagAllMissing = async () => {
+    const targets = projects.filter((p) => !p.typeTagsAt);
+    if (targets.length === 0) { flash("未実施の台本はありません"); return; }
+    setErr("");
+    for (const p of targets) {
+      setTagBusy(`${p.title} を読んでいます…（残り${targets.length - targets.indexOf(p)}本）`);
+      await tagOne(p);
+      reloadProjects();
+    }
+    setTagBusy("");
+    void pushSharedSettings();
+    flash("型タグ付けが終わりました");
+  };
+  const retag = async (p: ScriptProject) => { setTagBusy(`${p.title} を読み直しています…`); await tagOne(p); reloadProjects(); setTagBusy(""); void pushSharedSettings(); };
+  const toggleConfirm = (p: ScriptProject, idx: number) => {
+    const tags = (p.typeTags || []).map((t, i) => (i === idx ? { ...t, confirmed: !t.confirmed } : t));
+    saveProject({ ...p, typeTags: tags }); reloadProjects();
+  };
+  const dropTag = (p: ScriptProject, idx: number) => {
+    const tags = (p.typeTags || []).filter((_, i) => i !== idx);
+    saveProject({ ...p, typeTags: tags }); reloadProjects();
+  };
+  const confirmAll = (p: ScriptProject) => { saveProject({ ...p, typeTags: (p.typeTags || []).map((t) => ({ ...t, confirmed: true })) }); reloadProjects(); void pushSharedSettings(); };
+
+  // 型ごとの実文（全合格台本を横断）
+  const byType = useMemo(() => {
+    const m = new Map<string, { bankLabel: string; itemHead: string; uses: { title: string; quote: string; confirmed?: boolean }[] }>();
+    for (const p of projects) for (const t of p.typeTags || []) {
+      const k = `${t.bankId}|${t.itemHead}`;
+      const cur = m.get(k) || { bankLabel: t.bankLabel, itemHead: t.itemHead, uses: [] };
+      cur.uses.push({ title: p.title, quote: t.quote, confirmed: t.confirmed });
+      m.set(k, cur);
+    }
+    return Array.from(m.values()).sort((a, b) => b.uses.length - a.uses.length || a.bankLabel.localeCompare(b.bankLabel));
+  }, [projects]);
+
+  const sideB = useMemo(() => formatSideBForPrompt(rules, samples), [rules, samples]);
+
+  if (!channelId) return <div className="p-6 text-sm text-gray-500">チャンネルを選んでください。</div>;
+
+  return (
+    <div className="p-6 max-w-5xl">
+      <h1 className="text-2xl font-bold mb-1">声と型（面B＝変わらないもの）</h1>
+      <p className="text-sm text-gray-500 mb-4">書き手が毎回読む「文の形を変えるルール」と「声の見本」、そして合格台本の型タグ。設計書（段3）はここから実文を引きます。</p>
+      {err && <p className="mb-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err} <button onClick={() => setErr("")} className="ml-2 underline">閉じる</button></p>}
+      {msg && <p className="mb-3 text-sm text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2">{msg}</p>}
+      {loading && <p className="text-sm text-gray-400">読み込み中…</p>}
+
+      {/* A. ルール */}
+      <section className="mb-8 rounded-2xl border border-gray-200 bg-white p-5">
+        <div className="flex items-center gap-3 mb-2">
+          <h2 className="text-lg font-bold">A. 文の形を変えるルール（{rules.filter((r) => r.enabled).length}項目）</h2>
+          <span className="text-xs text-gray-500">表記のルール（禁止語・算用数字・日付・固定句）は機械が直すので、ここには入れない</span>
+          <div className="ml-auto flex gap-2">
+            <button onClick={addRule} className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">＋追加</button>
+            <button onClick={resetRules} className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">初期値に戻す</button>
+            <button onClick={saveRules} disabled={!rulesDirty} className="text-xs px-3 py-1.5 rounded-lg bg-accent text-white disabled:opacity-40">保存</button>
+          </div>
+        </div>
+        <div className="space-y-2">
+          {rules.sort((a, b) => a.no - b.no).map((r) => (
+            <div key={r.id} className={`rounded-xl border p-3 ${r.enabled ? "border-gray-200" : "border-gray-100 bg-gray-50 opacity-60"}`}>
+              <div className="flex items-start gap-2">
+                <span className="text-sm font-bold text-gray-500 w-6 shrink-0 pt-1.5">{r.no}</span>
+                <textarea value={r.rule} onChange={(e) => editRule(r.id, { rule: e.target.value })} rows={2} className="flex-1 text-sm px-2 py-1 rounded border border-gray-200 leading-relaxed" placeholder="守ること（1〜2文）" />
+                <label className="text-xs flex items-center gap-1 pt-1.5 shrink-0"><input type="checkbox" checked={r.enabled} onChange={(e) => editRule(r.id, { enabled: e.target.checked })} />使う</label>
+                <button onClick={() => removeRule(r.id)} className="text-xs text-gray-400 hover:text-red-600 pt-1.5">×</button>
+              </div>
+              <div className="grid md:grid-cols-2 gap-2 mt-1.5 ml-8">
+                <label className="text-xs text-rose-700">× 悪い例<input value={r.bad} onChange={(e) => editRule(r.id, { bad: e.target.value })} className="mt-0.5 w-full text-sm px-2 py-1 rounded border border-rose-200 bg-rose-50/40" /></label>
+                <label className="text-xs text-emerald-700">○ 良い例<input value={r.good} onChange={(e) => editRule(r.id, { good: e.target.value })} className="mt-0.5 w-full text-sm px-2 py-1 rounded border border-emerald-200 bg-emerald-50/40" /></label>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* B. 声の見本 */}
+      <section className="mb-8 rounded-2xl border border-gray-200 bg-white p-5">
+        <div className="flex items-center gap-3 mb-2">
+          <h2 className="text-lg font-bold">B. 声の見本（4枠・各1本・差し替え制）</h2>
+          <span className="text-xs text-gray-500">ルールではなく「この人が喋っている」段落。合格台本からAIが候補を出し、あなたが採用します</span>
+          <button onClick={runCandidates} disabled={candBusy || projects.length === 0} className="ml-auto text-xs px-3 py-1.5 rounded-lg bg-accent text-white disabled:opacity-40">{candBusy ? "読んでいます…" : `合格台本${Math.min(5, projects.length)}本から候補を出す`}</button>
+        </div>
+        <div className="grid md:grid-cols-2 gap-3 mb-4">
+          {VOICE_SLOTS.map((slot) => {
+            const s = samples.find((x) => x.slot === slot);
+            const cs = cands.filter((c) => c.slot === slot);
+            return (
+              <div key={slot} className="rounded-xl border border-gray-200 p-3">
+                <div className="flex items-center gap-2 mb-1.5">
+                  <span className="text-sm font-bold">【{slot}の声】</span>
+                  {s ? <span className="text-[11px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">採用中{s.projectTitle ? `・${s.projectTitle}` : ""}</span> : <span className="text-[11px] text-gray-400">未採用</span>}
+                  {s && <button onClick={() => removeSample(slot)} className="ml-auto text-xs text-gray-400 hover:text-red-600">外す</button>}
+                </div>
+                {s && <p className="text-sm text-gray-800 whitespace-pre-wrap leading-relaxed bg-gray-50 rounded-lg p-2">{s.text}</p>}
+                {cs.length > 0 && (
+                  <div className="mt-2 space-y-1.5">
+                    <p className="text-[11px] text-gray-500">候補</p>
+                    {cs.map((c, i) => (
+                      <div key={i} className="rounded-lg border border-dashed border-gray-200 p-2">
+                        <p className="text-sm text-gray-800 whitespace-pre-wrap leading-relaxed">{c.text}</p>
+                        <p className="text-[11px] text-gray-500 mt-1">{c.projectTitle}｜{c.why}</p>
+                        <button onClick={() => adopt({ slot, text: c.text, projectId: c.projectId, projectTitle: c.projectTitle })} className="mt-1 text-xs px-2.5 py-1 rounded-lg border border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100">この段落を採用</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
+          <p className="text-xs text-gray-600 mb-1">手で入れる（合格台本の段落をそのまま貼る）</p>
+          <div className="flex gap-2 items-start">
+            <select value={manual.slot} onChange={(e) => setManual({ ...manual, slot: e.target.value as VoiceSlot })} className="text-sm px-2 py-1.5 rounded border border-gray-200 bg-white">
+              {VOICE_SLOTS.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+            <textarea value={manual.text} onChange={(e) => setManual({ ...manual, text: e.target.value })} rows={2} className="flex-1 text-sm px-2 py-1.5 rounded border border-gray-200" placeholder="段落を貼る" />
+            <button onClick={() => { if (manual.text.trim()) { void adopt({ slot: manual.slot, text: manual.text.trim() }); setManual({ ...manual, text: "" }); } }} className="text-xs px-3 py-1.5 rounded-lg bg-accent text-white">採用</button>
+          </div>
+        </div>
+      </section>
+
+      {/* C. 型タグ付け */}
+      <section className="mb-8 rounded-2xl border border-gray-200 bg-white p-5">
+        <div className="flex items-center gap-3 mb-2">
+          <h2 className="text-lg font-bold">C. 合格台本の型タグ付け（{projects.filter((p) => p.typeTagsAt).length}/{projects.length}本）</h2>
+          <span className="text-xs text-gray-500">どの段落にどの型が使われたか。設計書の「型ごとの実文」と「初めて使う型」の判定に使う</span>
+          <button onClick={tagAllMissing} disabled={!!tagBusy || projects.length === 0} className="ml-auto text-xs px-3 py-1.5 rounded-lg bg-accent text-white disabled:opacity-40">{tagBusy ? "実行中…" : "未実施をまとめて実行"}</button>
+        </div>
+        {tagBusy && <p className="text-xs text-gray-500 mb-2">{tagBusy}</p>}
+        {projects.length === 0 && <p className="text-sm text-gray-400">このチャンネルで合格した台本がまだありません。</p>}
+        <div className="space-y-2">
+          {projects.map((p) => {
+            const tags = p.typeTags || [];
+            const nConf = tags.filter((t) => t.confirmed).length;
+            const open = openProj === p.id;
+            return (
+              <div key={p.id} className="rounded-xl border border-gray-200">
+                <button onClick={() => setOpenProj(open ? null : p.id)} className="w-full flex items-center gap-2 px-3 py-2 text-left">
+                  <span className="text-sm font-medium text-gray-800 truncate">{p.title}</span>
+                  <span className="text-[11px] text-gray-500">{p.approvedAt ? new Date(p.approvedAt).toLocaleDateString("ja-JP") : ""}</span>
+                  <span className={`ml-auto text-[11px] px-1.5 py-0.5 rounded ${!p.typeTagsAt ? "bg-gray-100 text-gray-500" : nConf === tags.length ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
+                    {!p.typeTagsAt ? "未実施" : `型${tags.length}件・確認${nConf}`}
+                  </span>
+                  <span className="text-xs text-gray-400">{open ? "▲" : "▼"}</span>
+                </button>
+                {open && (
+                  <div className="px-3 pb-3">
+                    <div className="flex gap-2 mb-2">
+                      <button onClick={() => retag(p)} disabled={!!tagBusy} className="text-xs px-2.5 py-1 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-40">{p.typeTagsAt ? "読み直す" : "型タグを付ける"}</button>
+                      {tags.length > 0 && nConf < tags.length && <button onClick={() => confirmAll(p)} className="text-xs px-2.5 py-1 rounded-lg border border-emerald-300 text-emerald-800 bg-emerald-50">全部を確認済みにする</button>}
+                    </div>
+                    {tags.length === 0 && p.typeTagsAt && <p className="text-xs text-gray-400">はっきり当てはまる型が見つかりませんでした。</p>}
+                    <div className="space-y-1">
+                      {tags.map((t, i) => (
+                        <div key={i} className="flex items-start gap-2 text-sm">
+                          <input type="checkbox" checked={!!t.confirmed} onChange={() => toggleConfirm(p, i)} className="mt-1 accent-emerald-600" title="確認した" />
+                          <span className="text-[11px] text-gray-500 w-10 shrink-0 pt-0.5">段落{t.paragraph}</span>
+                          <div className="flex-1 min-w-0">
+                            <span className="font-medium text-gray-800">{t.itemHead}</span>
+                            <span className="text-[11px] text-gray-500 ml-1">（{t.bankLabel}・{Math.round(t.confidence * 100)}%）</span>
+                            <p className="text-xs text-gray-600">「{t.quote}」</p>
+                          </div>
+                          <button onClick={() => dropTag(p, i)} className="text-xs text-gray-400 hover:text-red-600" title="この型ではない">×</button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {byType.length > 0 && (
+          <div className="mt-4">
+            <h3 className="text-sm font-bold text-gray-800 mb-1">型ごとの実文（合格台本を横断・{byType.length}型）</h3>
+            <div className="max-h-[420px] overflow-y-auto rounded-xl border border-gray-100">
+              {byType.map((g) => (
+                <div key={`${g.bankLabel}|${g.itemHead}`} className="px-3 py-2 border-b border-dashed border-gray-100 last:border-0">
+                  <p className="text-sm"><span className="font-medium text-gray-800">{g.itemHead}</span> <span className="text-[11px] text-gray-500">{g.bankLabel}・{g.uses.length}回</span></p>
+                  {g.uses.slice(0, 3).map((u, i) => <p key={i} className="text-xs text-gray-600 ml-2">「{u.quote}」<span className="text-gray-400">（{u.title}{u.confirmed ? "・確認済" : ""}）</span></p>)}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 書き手に渡る形 */}
+      <section className="mb-8 rounded-2xl border border-gray-200 bg-white p-5">
+        <div className="flex items-center gap-3 mb-2">
+          <h2 className="text-lg font-bold">書き手に渡る形（面B・プレビュー）</h2>
+          <button onClick={() => navigator.clipboard.writeText(sideB)} className="ml-auto text-xs px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">コピー</button>
+        </div>
+        <pre className="text-xs text-gray-700 whitespace-pre-wrap leading-relaxed bg-gray-50 rounded-xl p-3 max-h-[360px] overflow-y-auto">{sideB}</pre>
+      </section>
+    </div>
+  );
+}

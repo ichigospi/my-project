@@ -257,6 +257,8 @@ export interface ScriptProject {
   // 盗むポイント（上位互換設計）。元台本をうちの基準と読み比べた結果。ライターがOKを押すまで骨組みは作れない（作られている企画だけ）
   stealPlan?: StealPlan;
   metrics?: ProjectMetrics;              // 計測（段0）
+  typeTags?: import("./voice-types").TypeTag[]; // 合格台本の型タグ（段2。設計書の実文と「初めて使う型」の判定に使う）
+  typeTagsAt?: string;
   replaceLog?: ReplaceLogEntry[];        // 直近の生成・修正でかかった表記の自動置換
   // タロットの2段階骨組み: カードリーディング部分の抽象ロジック（確認・編集後に具体展開）
   abstractLogic?: string;

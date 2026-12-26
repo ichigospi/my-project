@@ -1304,6 +1304,14 @@ export interface ScriptBank {
   items: string[];
 }
 
+// 型名（「【◯◯型（…）】」の部分）。無ければ先頭24字
+export function bankItemHead(item: string): string {
+  const m = item.match(/^【[^】]{1,60}】/);
+  if (m) return m[0];
+  const s = item.replace(/\s+/g, " ").trim();
+  return s ? s.slice(0, 24) : "";
+}
+
 // 「元ネタ: …」の注記がある型（最近、特定の元台本から登録したもの）。盗むポイントの抽出で「その元台本の上手さとして扱ってよい」材料に渡す
 export function bankItemsWithSourceNotes(): string[] {
   const out: string[] = [];
