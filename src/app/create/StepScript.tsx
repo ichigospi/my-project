@@ -22,7 +22,9 @@ import { scriptInsertInstruction, type CardAddition } from "@/lib/card-additions
 import { countCardReveals, extractDrawnCards, extractCardsFromProse, syncDrawSpecToCards } from "@/lib/tarot-draw";
 import { parseSkeletonSections } from "@/lib/skeleton-chars";
 import type { ScriptProject, TelopLine, Genre, Style, QualityCheckResult, QualityCheckCategory, QualityCheckItem, QualityComparisonRow, ProofreadItem, ProofreadResult } from "@/lib/project-store";
-import { isProofreadPassed, PROOFREAD_MAX_UNNATURAL } from "@/lib/project-store";
+import { isProofreadPassed, PROOFREAD_MAX_UNNATURAL, type ReplaceLogEntry } from "@/lib/project-store";
+import { buildTicket, isRewriteScope } from "@/lib/qc-ticket";
+import { formatReplaceLog } from "@/lib/auto-replace";
 
 // 簡易ハッシュ（チェック時の台本と現在の台本が一致するか判定用）
 function simpleHash(s: string): string {
@@ -139,6 +141,7 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
   const [suggestingCards, setSuggestingCards] = useState(false);
   const [addingCard, setAddingCard] = useState<number | null>(null);
   const [revisionSummary, setRevisionSummary] = useState("");
+  const [patchNotice, setPatchNotice] = useState(""); // 部分修正に入れなかった「書き直し」の指摘
   const [scriptHistory, setScriptHistory] = useState<string[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -454,7 +457,7 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
         const techniques = cardPlan.techniques.map((tq, i) => { const hit = intents.find((x) => x.index === i); return hit ? { ...tq, intent: hit.intent } : tq; });
         cardPlan = { ...cardPlan, techniques };
       }
-      onUpdate({ ...project, cardPlan, generatedScript: String(data.script), status: "completed", scriptSegments: undefined, splitCount: 1, qualityCheckResult: undefined, proofreadResult: undefined });
+      onUpdate({ ...project, cardPlan, generatedScript: String(data.script), status: "completed", scriptSegments: undefined, splitCount: 1, qualityCheckResult: undefined, proofreadResult: undefined, replaceLog: Array.isArray(data.replaceLog) ? (data.replaceLog as ReplaceLogEntry[]) : [] });
       pushSharedSettings();
       if (data.consistencySummary) setRevisionSummary(`【整合編集（生成直後の自動）】\n${data.consistencySummary}`);
       if (mismatch.length) setError(`⚠ カードが指定と食い違っています（${mismatch.join("／")}）。「再生成」するか、該当箇所を修正指示で直してください`);
@@ -617,9 +620,9 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
     const issues: string[] = [];
     qc.categories.forEach((cat, ci) => {
       cat.items.forEach((it, ii) => {
-        // チェックを外した（excluded=true）指摘は転記しない。pass・suggestion無しも除外
-        if (it.status !== "pass" && it.suggestion && !excludedFixes[`${idx}:${ci}:${ii}`]) {
-          issues.push(`【${cat.name} - ${it.name}】\n  問題: ${it.comment}\n  修正案: ${it.suggestion}`);
+        // チェックを外した（excluded=true）指摘は転記しない。pass・修正案無し・書き直しの指摘（パッチ禁止）も除外
+        if (it.status !== "pass" && (it.fix || it.suggestion) && !isRewriteScope(it, cat.name) && !excludedFixes[`${idx}:${ci}:${ii}`]) {
+          issues.push(`【${cat.name} - ${it.name}】\n  該当: ${it.quote || "(引用なし)"}\n  問題: ${it.comment}\n  修正案: ${it.fix || it.suggestion}`);
         }
       });
     });
@@ -681,7 +684,8 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
         const parts = data.script.split("---修正箇所---");
         const revisedScript = parts[0].trim();
         const summary = parts[1]?.trim() || "";
-        onUpdate({ ...project, generatedScript: revisedScript, scriptSegments: resyncSegments(project.scriptSegments, revisedScript) });
+        const rlog = Array.isArray(data.replaceLog) && data.replaceLog.length ? (data.replaceLog as ReplaceLogEntry[]) : undefined;
+        onUpdate({ ...project, generatedScript: revisedScript, scriptSegments: resyncSegments(project.scriptSegments, revisedScript), ...(rlog ? { replaceLog: rlog } : {}) });
         pushSharedSettings();
         setRevisionSummary(summary);
         setRevisionNote("");
@@ -918,7 +922,13 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
         scriptHash: newHash,
         failStreak,
       };
-      onUpdate({ ...project, qualityCheckResult: result });
+      // 計測（段0）: 初回チェックの fail/warn 件数と、チェック回数
+      const allItems = categories.flatMap((c) => c.items || []);
+      const nFail = allItems.filter((it) => it.status === "fail").length;
+      const nWarn = allItems.filter((it) => it.status === "warn").length;
+      const m0 = project.metrics || {};
+      const metrics = { ...m0, qcRuns: (m0.qcRuns || 0) + 1, ...(m0.firstQcAt ? {} : { firstQcAt: new Date().toISOString(), firstQcFail: nFail, firstQcWarn: nWarn }) };
+      onUpdate({ ...project, qualityCheckResult: result, metrics });
       setShowQualityDetail(true);
       pushSharedSettings();
     } catch {
@@ -933,15 +943,20 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
     const r = project.qualityCheckResult;
     if (!r) return;
     const issues: string[] = [];
+    const skipped: string[] = [];
     r.categories.forEach((cat, ci) => {
       cat.items.forEach((item, ii) => {
+        if (item.status === "pass" || !(item.fix || item.suggestion)) return;
+        // 書き直しの指摘（流れ・層・温度・構成）は部分修正で直さない（パッチ禁止）
+        if (isRewriteScope(item, cat.name)) { skipped.push(item.name); return; }
         // チェックを外した（excluded）指摘は転記しない
-        if (item.status !== "pass" && item.suggestion && !mainExcludedFixes[`${ci}-${ii}`]) {
-          issues.push(`【${cat.name} - ${item.name}】\n  問題: ${item.comment}\n  修正案: ${item.suggestion}`);
+        if (!mainExcludedFixes[`${ci}-${ii}`]) {
+          issues.push(`【${cat.name} - ${item.name}】\n  該当: ${item.quote || "(引用なし)"}\n  問題: ${item.comment}${item.rule ? `\n  根拠: ${item.rule}` : ""}\n  修正案: ${item.fix || item.suggestion}`);
         }
       });
     });
-    if (issues.length === 0) { setError("転記する指摘が選択されていません（チェックを確認してください）"); return; }
+    setPatchNotice(skipped.length ? `書き直しの指摘${skipped.length}件（${skipped.slice(0, 3).join("／")}${skipped.length > 3 ? " ほか" : ""}）は部分修正に入れていません。流れ・層・温度は文の差し替えで直さず、該当区間を作り直します` : "");
+    if (issues.length === 0) { setError(skipped.length ? "局所で直せる指摘がありません（残りは書き直しの指摘です）" : "転記する指摘が選択されていません（チェックを確認してください）"); return; }
     // AIに「指摘箇所だけ最小差分で修正」と明確に指示
     // pass項目を全部列挙すると逆に冗長で AI が混乱するため、ルールだけ書いて任せる
     const note = `以下の指摘箇所「だけ」を最小差分で修正してください。\n\n` +
@@ -1830,6 +1845,9 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
                 </span>
               )}
             </div>
+            {patchNotice && (
+              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-2">ℹ {patchNotice}</p>
+            )}
             <div className="flex gap-3">
               <textarea value={revisionNote} onChange={(e) => setRevisionNote(e.target.value)}
                 placeholder="例: 冒頭のフックをもっと強くして / CTAの部分を予祝形式に変えて / 文法を修正して"
@@ -1848,6 +1866,15 @@ export default function StepScript({ project, onUpdate }: { project: ScriptProje
 
           {/* 元台本と壁打ちチャット */}
           <ScriptChatPanel project={project} />
+
+          {/* 表記の自動置換ログ（生成・修正の出口で機械が直したもの。勝手に変わった、にしないために必ず見せる） */}
+          {project.replaceLog && project.replaceLog.length > 0 && (
+            <div className="bg-sky-50 rounded-xl p-4 border border-sky-200">
+              <h3 className="font-semibold text-sm text-sky-800 mb-1">🔁 表記の自動置換（{project.replaceLog.reduce((n, e) => n + e.count, 0)}箇所）</h3>
+              <p className="text-xs text-sky-700 mb-2">世界観の語・決め台詞・グッドボタン・算用数字は、生成と修正の出口で機械が直します。文の形は変えていません。</p>
+              <pre className="text-xs text-sky-900 whitespace-pre-wrap font-sans leading-relaxed">{formatReplaceLog(project.replaceLog)}</pre>
+            </div>
+          )}
 
           {/* 修正箇所サマリー */}
           {revisionSummary && (
@@ -2216,6 +2243,45 @@ function QualityCheckPanel({
             )}
           </div>
 
+          {/* ===== 票（最大7件）: 係の優先順（ストッパー＞校閲＞ルール照合＞表記）、必須が先。直さず返す ===== */}
+          {(() => {
+            const tk = buildTicket(r.categories);
+            if (tk.rows.length === 0) return null;
+            const scopeCls = (s?: string) => s === "書き直し" ? "bg-rose-100 text-rose-800" : s === "設計" ? "bg-violet-100 text-violet-800" : "bg-sky-100 text-sky-800";
+            return (
+              <div className="mb-4 rounded-xl border border-gray-200 bg-white p-3">
+                <div className="flex items-center justify-between mb-2">
+                  <h4 className="text-sm font-bold text-gray-800">🎫 今回の票（{tk.rows.length}件{tk.rest ? `・残り${tk.rest}件は下の詳細に` : ""}）</h4>
+                  <span className="text-[11px] text-gray-500">局所＝文の差し替えで直す／書き直し＝区間を作り直す（部分修正しない）</span>
+                </div>
+                <ol className="space-y-2">
+                  {tk.rows.map((row, i) => (
+                    <li key={`${row.ci}-${row.ii}`} className="text-sm border-t border-dashed border-gray-100 pt-2 first:border-0 first:pt-0">
+                      <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                        <span className="text-gray-400 text-xs w-4">{i + 1}</span>
+                        <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded ${row.item.label === "必須" ? "bg-red-100 text-red-700" : "bg-gray-100 text-gray-600"}`}>{row.item.label || (row.item.status === "fail" ? "必須" : "任意")}</span>
+                        <span className="text-[11px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-600">{row.item.source || "校閲"}</span>
+                        <span className={`text-[11px] px-1.5 py-0.5 rounded ${scopeCls(row.item.scope)}`}>{row.item.scope || "局所"}</span>
+                        <span className="font-medium text-gray-800">{row.item.name}</span>
+                      </div>
+                      {row.item.quote && <p className="text-xs text-gray-600 ml-6">該当: 「{row.item.quote}」</p>}
+                      {row.item.rule && <p className="text-xs text-gray-500 ml-6">根拠: {row.item.rule}</p>}
+                      {(row.item.fix || row.item.suggestion) && (
+                        <p className={`text-xs ml-6 ${row.item.scope === "書き直し" ? "text-rose-700" : "text-blue-700"}`}>
+                          {row.item.scope === "書き直し" ? "何を変えるか: " : "直し例: "}{row.item.fix || row.item.suggestion}
+                        </p>
+                      )}
+                      {onLocate && canLocate(row.item.quote || row.item.comment) && (
+                        <button onClick={() => onLocate(row.item.quote || row.item.comment)}
+                          className="ml-6 mt-1 text-[11px] px-2 py-0.5 rounded border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100">📍 該当箇所を見る</button>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            );
+          })()}
+
           {/* ===== サマリー（常時表示）: 8観点の信号機 + 要改善の比較行だけ ===== */}
           {/* 8観点バッジ横並び */}
           <div className="mb-3 flex flex-wrap gap-1.5">
@@ -2313,7 +2379,8 @@ function QualityCheckPanel({
                   if (editingKey === key) {
                     return <div key={ii}>{editForm()}</div>;
                   }
-                  const checkable = item.status !== "pass" && !!item.suggestion;
+                  const rewrite = item.status !== "pass" && isRewriteScope(item, cat.name);
+                  const checkable = item.status !== "pass" && !!(item.fix || item.suggestion) && !rewrite;
                   return (
                     <div key={ii} className="group flex items-start gap-2 text-base">
                       {checkable ? (
@@ -2323,7 +2390,11 @@ function QualityCheckPanel({
                       ) : <span className="w-3 shrink-0" />}
                       {statusBadge(item.status)}
                       <div className="flex-1 min-w-0">
-                        <p className="font-medium text-gray-700">{item.name}</p>
+                        <p className="font-medium text-gray-700">
+                          {item.name}
+                          {rewrite && <span className="ml-2 text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 align-middle" title="流れ・層・温度の指摘は部分修正で直さず、該当区間を作り直す">書き直し</span>}
+                        </p>
+                        {item.quote && item.status !== "pass" && <p className="text-sm text-gray-600 mt-0.5">該当: 「{item.quote}」</p>}
                         <p className="text-sm text-gray-500 mt-0.5 whitespace-pre-line">{item.comment}</p>
                         {item.suggestion && item.status !== "pass" && (
                           <p className="text-sm text-blue-700 mt-0.5">→ {item.suggestion}</p>

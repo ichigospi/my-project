@@ -3,11 +3,12 @@ import { formatStealPlanForPrompt, type StealPlan } from "@/lib/steal-plan";
 import { formatCtaExamplesForPrompt, type CtaExample } from "@/lib/cta-examples";
 import { callAi } from "@/lib/ai-call";
 import { formatEssenceForPrompt, type ScriptEssence } from "@/lib/script-analysis-store";
-import { runMechanicalChecks } from "@/lib/qc-blacklist";
+import { runMechanicalChecks, scanSourceCopy } from "@/lib/qc-blacklist";
+import { annotateCategories } from "@/lib/qc-ticket";
 import { loadCustomBans, scanCustomBans } from "@/lib/custom-bans";
 import { buildTechniqueCheckPrompt, parseTechniqueVerdicts, buildTechniqueItems, REQUIRED_BANKS, type TechniqueSpec } from "@/lib/technique-check";
 import { countCardReveals, getCardImagery } from "@/lib/tarot-draw";
-import { formatCardPlanForPrompt, type CardPlan } from "@/lib/project-store";
+import { formatCardPlanForPrompt, type CardPlan, type QualityCheckCategory } from "@/lib/project-store";
 import { normalizeAiModel } from "@/lib/ai-model";
 import { referenceModeQcNote } from "@/lib/structure-mode";
 
@@ -301,7 +302,11 @@ H. プロのマーケター視点での総合評価(離脱防止 × リストイ
           "name": "項目名（短く）",
           "status": "pass" | "warn" | "fail",
           "comment": "具体的な評価内容（該当箇所引用）",
-          "suggestion": "改善案（warn/failのみ）"
+          "suggestion": "改善案（warn/failのみ）",
+          "quote": "該当行の引用（台本の文をそのまま。1〜2文。warn/failのみ）",
+          "rule": "根拠（ルール名か観点を1文。warn/failのみ）",
+          "scope": "局所 | 書き直し（warn/failのみ。下の【票の形式】参照）",
+          "fix": "直し例（scope=局所のときだけ1文。書き直しのときは空）"
         }
       ]
     },
@@ -372,6 +377,8 @@ passed は items 全部が "pass" のときのみ true。
 - 各カテゴリの items は「warn / fail の項目を優先」して列挙する。pass の項目は最大2件まで、comment も「問題なし」程度に短く。
 - 各 item の comment は要点のみ、最大60字。長い原文引用はしない（該当箇所は短い抜粋のみ）。
 - suggestion は warn / fail の項目だけ、1文・最大50字。
+- 【票の形式】指摘は「直さず返す」。warn/fail の項目には quote（該当行の引用）と rule（根拠1文）を必ず付ける。
+  scope は、表記・一文の差し替えで直るものだけ「局所」。流れ・層（誰向けか）・温度・構成・導線の順番・元台本の上手さの欠落は「書き直し」にし、fix には文を書かず「何を変えるか」を1行で書く（部分修正で直させない）。
 - comparison の source / generated の補足は最大15字、note は最大12字。
 - 全体としてコンパクトな応答を保つこと。冗長な説明は不要。`;
 
@@ -625,6 +632,8 @@ export async function POST(request: NextRequest) {
     const mech = runMechanicalChecks(script, recentScripts, { revealed, drawSpec, imagery: revealed.cards.map((name) => ({ name, img: getCardImagery(name) })), rules: (body as { rules?: string }).rules });
     // 添削で登録された禁止表現（サーバー保存）
     mech.push(...scanCustomBans(script, await loadCustomBans().catch(() => [])));
+    // 丸パクリ判定: 元台本（参考動画の書き起こし）の文がそのまま残っていないか
+    mech.push(...scanSourceCopy(script, (referenceAnalyses || []).map((a: RefAnalysis) => a.transcript || "").filter(Boolean)));
     // 文字数（機械判定）: 最低文字数未満、または目標の80%未満は fail
     {
       const len = script.replace(/\s/g, "").length;
@@ -668,6 +677,8 @@ export async function POST(request: NextRequest) {
         parsed.topPriority = `【指定の型が未反映】${names}。` + String(parsed.topPriority || "");
       }
     }
+    // 票の形式に揃える（係・必須/任意・局所/書き直し）。AIが付けなかった欄は項目名とカテゴリから補う
+    if (Array.isArray(parsed.categories)) parsed.categories = annotateCategories(parsed.categories as QualityCheckCategory[]);
     return NextResponse.json(parsed);
   } catch (e) {
     const msg = e instanceof Error ? e.message : "品質チェックに失敗しました";

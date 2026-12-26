@@ -33,7 +33,36 @@ export interface QualityCheckItem {
   status: QualityCheckStatus;
   comment: string;
   suggestion?: string;
+  // 票の固定形式（段1）: 該当行の引用／根拠のルール（番号＋1文）／直し例（局所修正のときだけ）／必須か任意か／直し方の種類／どの係の指摘か
+  quote?: string;
+  rule?: string;
+  fix?: string;
+  label?: "必須" | "任意";
+  scope?: QcScope;
+  source?: QcSource;
 }
+// 局所＝表記・一文の差し替えで直る／書き直し＝流れ・層・温度の問題（部分修正しない）／設計＝設計書の段階で直す
+export type QcScope = "局所" | "書き直し" | "設計";
+export type QcSource = "表記" | "ルール照合" | "校閲" | "ストッパー";
+
+// 生成・修正の出口で機械がかけた表記の自動置換（何を何に、何回）。ライターが「勝手に変わった」と感じないよう、必ず見せる
+export interface ReplaceLogEntry { rule: string; from: string; to: string; count: number }
+
+// 計測（段0）: 設計を変えるたびに「壁打ちが減ったか」を比べる元になる数字。企画ごとに自動で記録する
+export interface ProjectMetrics {
+  firstQcAt?: string;        // 生成後、最初に品質チェックを回した日時
+  firstQcFail?: number;      // そのときの fail 件数
+  firstQcWarn?: number;      // そのときの warn 件数
+  qcRuns?: number;           // 品質チェックを回した回数
+  rejectCount?: number;      // 添削部屋で「再提出を依頼」された回数（壁打ち1回＝オーナーが修正指示を返した往復1回。タップの確認は数えない）
+  wallManual?: number;       // ツール外（チャット・Gemini等）での壁打ち回数。オーナーが手で足す
+  ownerChangedParas?: number; // 合格時: オーナーが書き換えた段落数（提出原文と完成台本の差分）
+  ownerTotalParas?: number;   // 合格時: 提出原文の段落数
+  lineEntryName?: string;    // LINE公式の友だち追加経路の名前（動画ごとに分ける。URLは概要欄、QRは書き出し前に焼き込む）
+  lineQrBaked?: boolean;     // 書き出し前にQRを焼き込んだ
+}
+export const WALL_COUNT_DEFINITION = "壁打ち1回＝オーナーが修正指示を返した往復1回（タップの確認は数えない）";
+export function wallCount(m?: ProjectMetrics): number { return (m?.rejectCount || 0) + (m?.wallManual || 0); }
 
 export interface QualityCheckCategory {
   name: string;
@@ -227,6 +256,8 @@ export interface ScriptProject {
   scriptHeadingsAt?: string;
   // 盗むポイント（上位互換設計）。元台本をうちの基準と読み比べた結果。ライターがOKを押すまで骨組みは作れない（作られている企画だけ）
   stealPlan?: StealPlan;
+  metrics?: ProjectMetrics;              // 計測（段0）
+  replaceLog?: ReplaceLogEntry[];        // 直近の生成・修正でかかった表記の自動置換
   // タロットの2段階骨組み: カードリーディング部分の抽象ロジック（確認・編集後に具体展開）
   abstractLogic?: string;
   // 構成提案で選択したパターンライブラリのID

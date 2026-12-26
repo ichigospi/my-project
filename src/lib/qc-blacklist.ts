@@ -258,7 +258,7 @@ export function scanColorClaims(script: string, cards: { name: string; img?: str
 
 // 漢数字（算用数字ルール）。慣用（一人・一方・一瞬・一度・一本 等）は対象外にし、数えの単位だけを見る
 // 漢数字→算用数字（修正案の表示用。十・百・千を含む簡易変換）
-function toArabic(s: string): string {
+export function toArabic(s: string): string {
   const digits: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
   const units: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
   return s.replace(/[一二三四五六七八九十百千]+/, (num) => {
@@ -290,8 +290,10 @@ export function blacklistPromptBlock(custom?: { phrase: string; reason?: string 
 ${lines.join("\n")}${customLines.length ? `\n【添削で登録された禁止表現】\n${customLines.join("\n")}` : ""}`;
 }
 
+// 数えの漢数字（算用数字ルールの対象。慣用の一人・一緒・一番などは含めない）。自動置換と機械判定で同じ正規表現を使う
+export const KANJI_COUNT_RE = /[一二三四五六七八九十百千]+(枚目|枚|週間|ヶ月|か月|カ月|日後|日以内|分後|時間後|パーセント|件|回目|万円|億円)|[三四五六七八九十]つ/g;
 export function scanKanjiNumerals(script: string): QualityCheckItem[] {
-  const re = /[一二三四五六七八九十百千]+(枚目|枚|週間|ヶ月|か月|カ月|日後|日以内|分後|時間後|パーセント|件|回目|万円|億円)|[三四五六七八九十]つ/g;
+  const re = new RegExp(KANJI_COUNT_RE.source, "g");;
   const found = new Set<string>();
   let m: RegExpExecArray | null;
   while ((m = re.exec(script)) !== null) { found.add(m[0]); if (found.size >= 10) break; }
@@ -1350,6 +1352,47 @@ export function scanPositions(script: string): QualityCheckItem[] {
 // 回数の上限・文体・前回台本との重複・位置の軽微なズレは「警告（warn）」に落とす（直せるなら直す、の扱い。提出は止めない）
 function soften(items: QualityCheckItem[], keepFail?: (it: QualityCheckItem) => boolean): QualityCheckItem[] {
   return items.map((it) => (it.status === "fail" && !(keepFail && keepFail(it)) ? { ...it, status: "warn" as const, comment: `${it.comment || ""}（回数・文体の指摘は警告扱い。直せるなら直す）` } : it));
+}
+
+// 丸パクリ判定（段1）: 元台本（参考動画の書き起こし）と同じ文がそのまま入っていないか。
+// 18字以上の文がそのまま元台本に含まれていれば「同一文」。10字の窓で全体の重なり率も見る。
+// 同一文3件以上、または重なり12%以上で fail。1件以上、または6%以上で warn。
+const normCopy = (s: string) => s.replace(/\s+/g, "").replace(/[「」『』、。！？!?…・（）()\u3000]/g, "");
+export function scanSourceCopy(script: string, sources: string[]): QualityCheckItem[] {
+  const srcs = sources.map(normCopy).filter((s) => s.length >= 200);
+  if (srcs.length === 0) return [];
+  const sentences = script.split(/(?<=[。！？!?])|\n+/).map((s) => s.trim()).filter(Boolean);
+  const copied: string[] = [];
+  for (const sent of sentences) {
+    const n = normCopy(sent);
+    if (n.length < 18) continue;
+    if (/以上、アリサでした/.test(sent)) continue;
+    if (srcs.some((src) => src.includes(n))) { copied.push(sent.length > 60 ? sent.slice(0, 60) + "…" : sent); if (copied.length >= 8) break; }
+  }
+  // 10字の窓で重なり率
+  const body = normCopy(script);
+  const W = 10;
+  let hit = 0, total = 0;
+  const seen = new Set<string>();
+  for (let i = 0; i + W <= body.length; i += 5) {
+    const g = body.slice(i, i + W);
+    if (seen.has(g)) continue;
+    seen.add(g); total++;
+    if (srcs.some((src) => src.includes(g))) hit++;
+  }
+  const ratio = total ? hit / total : 0;
+  const pct = Math.round(ratio * 100);
+  if (copied.length === 0 && ratio < 0.06) return [];
+  const status: "fail" | "warn" = copied.length >= 3 || ratio >= 0.12 ? "fail" : "warn";
+  return [{
+    name: `丸パクリ判定（元台本と同じ文${copied.length}件・重なり${pct}%）`,
+    status,
+    comment: `元台本の文がそのまま残っています。${copied.length ? `同一文: ${copied.map((c) => `「${c}」`).join(" ")}` : "同一文はありませんが、言い回しの重なりが多めです"}`,
+    suggestion: "同じ内容でも、アリサの言い方に作り直す（盗むのは中身と順番。文はそのまま使わない）",
+    label: status === "fail" ? "必須" : "任意",
+    scope: "書き直し",
+    source: "ストッパー",
+  }];
 }
 
 export function runMechanicalChecks(script: string, approvedScripts?: string[], opts?: { revealed?: { count: number; cards: string[] }; drawSpec?: string; imagery?: { name: string; img?: string }[]; rules?: string }): QualityCheckItem[] {
